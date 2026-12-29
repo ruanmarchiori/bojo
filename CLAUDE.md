@@ -16,6 +16,9 @@ O projeto completo (decisões, pedais, interface, etapas e riscos) está em `doc
 - Motor de áudio em C++ com Oboe, 48 kHz, estéreo.
 - MIDI pela API do Android: USB (GP-180, clock e troca de patch) e Bluetooth (M-Vave Chocolate).
 - Pedais em módulos: cada pedal se registra numa lista que alimenta o "+" da cadeia. Pedal novo não pode quebrar presets antigos.
+- Motor de áudio portátil: o código dos pedais (C++) não depende do Android; só a entrada e a saída de áudio usam o Oboe.
+- Presets em JSON (com número de versão): pedais, ordem, cenas e valores dos knobs. O mesmo formato serve para o tablet, o editor no PC e os backups.
+- Editor no PC (etapa 8): servidor local no app (Ktor) servindo uma página web, knobs sincronizados por WebSocket, pareamento por código, só na rede local. O som continua no tablet; o show não depende do editor.
 
 ## Build e instalação
 

@@ -23,11 +23,12 @@ A interface segue a organização do [Kiln](https://www.kilnpedals.com/): rack n
 - Presets com 8 cenas (A a H), cada preset ligado a um patch da GP-180.
 - Reverb com IR: carregar IRs de espaços reais (igreja, auditório, estúdio).
 - Pedais em módulos: cada pedal novo chega numa atualização, sem mexer nos outros nem nos presets.
+- Editor no PC: ajustar os timbres na tela grande do computador, com o som saindo do tablet.
 
 **Fora do escopo agora**
 
 - Amps, drives, compressor, EQ, IR de corpo de violão e capturas NAM. Eles mudam o som seco e ficam na GP-180 (veja a divisão abaixo).
-- Versão para iPad, celular ou PC.
+- Versão para iPad ou iPhone, e uma versão do Bojo que processe o som no PC (no PC, só o editor que controla o tablet).
 - Publicação na Google Play e venda do app.
 - Backup na nuvem ou qualquer recurso que dependa de internet.
 
@@ -171,6 +172,19 @@ Os pedais e a cadeia mostram a mesma ordem: o que muda numa muda na outra.
 
 **Identidade**: o app se chama Bojo, o corpo do violão onde o som ressoa. Logotipo, cores e desenho dos pedais são próprios, sem referência visual à Strymon ou ao Kiln. Do Kiln vem só a organização da tela.
 
+## Editor no PC
+
+O PC vira um painel de controle do tablet: cada knob girado no computador muda o pedal no tablet na hora, e o som continua sendo processado no tablet com a GP-180. O que se ouve ao timbrar é exatamente o que soa ao vivo.
+
+**Como funciona**
+
+1. O Bojo no tablet abre um pequeno servidor só na rede local e mostra na tela um endereço, um QR code e um código de pareamento.
+2. No PC, você abre esse endereço no Chrome ou no Edge e digita o código. Funciona igual no Windows e no Mac, e pode ser instalado como app pelo próprio navegador.
+3. O editor mostra a mesma tela do tablet, maior: rack, pedais, cadeia, cenas e ajuste fino. As mudanças aparecem nos dois lados ao mesmo tempo.
+4. Salvar no editor salva o preset no tablet; também dá para exportar e importar presets e enviar IRs do PC para o tablet.
+
+**Sem internet**: basta o PC e o tablet na mesma rede Wi-Fi, ou o PC ligado ao roteador do próprio tablet. O editor serve para preparar os timbres; o show não depende dele, e o servidor pode ficar desligado no palco.
+
 ## Abordagens consideradas
 
 Você escolheu a 1: criar o nosso próprio app de pedais para o Android.
@@ -203,6 +217,9 @@ As escolhas abaixo são minhas, com o motivo de cada uma; você pode questionar 
 | Pedais em módulos | Cada pedal é um módulo com nome, knobs e processamento próprios, registrado numa lista que alimenta o “+” da cadeia | Pedal novo entra numa atualização sem mexer nos outros; presets antigos continuam abrindo |
 | IR Reverb | Convolução particionada, com IR de até cerca de 6 s | Cabe no processador do tablet; o limite exato sai do teste da etapa 3 |
 | Cenas | 8 por preset, com transição suave dos knobs e caudas preservadas | Troca pelo pé sem corte no som |
+| Motor de áudio portátil | Os pedais ficam num código C++ separado do Android; só a entrada e a saída de áudio usam o Oboe | Mantém aberta uma versão futura para PC sem reescrever os pedais |
+| Formato de preset | Arquivo JSON com versão, pedais, ordem, cenas e valores dos knobs | O mesmo arquivo serve para o tablet, o editor no PC e as cópias de segurança |
+| Editor no PC | Servidor local dentro do app (Ktor) servindo uma página web; knobs sincronizados em tempo real por WebSocket; pareamento por código | Nada para instalar no PC além do navegador; funciona no Windows e no Mac, sem internet |
 
 **Como o app chega no tablet**
 
@@ -225,6 +242,7 @@ O app sai em versões pequenas, cada uma testável no violão, para descobrir pr
 5. **Pedalboard realista**: a tela no estilo do Kiln, com rack, pedais desenhados, faixa da cadeia com “+”, cenas de A a H, afinador e pasta de arquivos.
 6. **Controle pelo pé**: o Chocolate por Bluetooth e a tela de "aprender MIDI", testando também a troca de patch da GP-180. Teste: trocar de patch e ligar ou desligar sem tocar no tablet.
 7. **Ensaio geral**: uso real num ensaio, com ajustes finais de som e de visual.
+8. **Editor no PC**: o servidor local no tablet e a página do editor no navegador. Teste: girar um knob no PC muda o som no tablet sem atraso perceptível, e o preset salvo no PC aparece no tablet.
 
 Depois do ensaio geral, pedais novos chegam em atualizações, um de cada vez, seguindo a regra de ambiência ou camada.
 
@@ -256,3 +274,4 @@ Depois do ensaio geral, pedais novos chegam em atualizações, um de cada vez, s
 | A GP-180 não aceitar comandos MIDI para troca de patch | Caminho B troca só o preset do app | Trocar os patches na GP-180 e os presets do app separadamente, ou só ligar e desligar pelo pé |
 | IR Reverb pesado demais para o processador | Estalos ou falhas com outros pedais ligados | Limitar o comprimento do IR e usar um IR Reverb por preset |
 | Bluetooth do Chocolate cair no show | Pisadas sem efeito | Reconexão automática, aviso na tela e footswitches da tela como reserva |
+| Wi-Fi instável durante o ajuste no PC | O editor perde a conexão | O tablet guarda cada mudança na hora; o editor reconecta sozinho e recarrega o estado do tablet |
