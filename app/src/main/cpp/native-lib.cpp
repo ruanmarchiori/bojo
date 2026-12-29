@@ -14,7 +14,7 @@ JNIEXPORT void JNICALL
 Java_br_bojo_app_AudioEngine_nativeStop(JNIEnv *, jobject) { engine.stop(); }
 
 JNIEXPORT void JNICALL
-Java_br_bojo_app_AudioEngine_nativeSetVolume(JNIEnv *, jobject, jfloat v) { engine.setVolume(v); }
+Java_br_bojo_app_AudioEngine_nativeSetParam(JNIEnv *, jobject, jint id, jfloat v) { engine.setParam(id, v); }
 
 JNIEXPORT jboolean JNICALL
 Java_br_bojo_app_AudioEngine_nativeIsRunning(JNIEnv *, jobject) { return engine.isRunning(); }

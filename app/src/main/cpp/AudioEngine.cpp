@@ -49,9 +49,9 @@ int AudioEngine::start(int inputDeviceId, int outputDeviceId) {
 
     sampleRate_.store(output_->getSampleRate());
     inChannels_.store(input_->getChannelCount());
-    reverb_.init(output_->getSampleRate());
-    reverb_.clear();
-    gain_ = 0.f;
+    pedal_.init(static_cast<float>(output_->getSampleRate()));
+    appliedVersion_ = 0;
+    applyParams();
 
     setSharedInputStream(input_);
     setSharedOutputStream(output_);
@@ -79,6 +79,27 @@ void AudioEngine::closeStreams() {
     if (input_) { input_->close(); input_.reset(); }
 }
 
+// Copia os knobs para o pedal. Roda no começo de cada bloco de áudio, só quando algo mudou.
+void AudioEngine::applyParams() {
+    const unsigned v = paramsVersion_.load();
+    if (v == appliedVersion_) return;
+    appliedVersion_ = v;
+    HallParams p;
+    p.decaySec = params_[Decay].load();
+    p.preDelayMs = params_[PreDelay].load();
+    p.mix = params_[Mix].load();
+    p.tone = params_[Tone].load();
+    p.mod = params_[Mod].load();
+    p.size = params_[Size].load();
+    p.lowEnd = params_[LowEnd].load();
+    p.mid = params_[Mid].load();
+    p.latencyMs = 50.f;  // caminho tablet + GP-180: descontado do pre-delay
+    pedal_.setParams(p);
+    pedal_.setPersist(params_[Persist].load() > 0.5f);
+    pedal_.setOn(params_[On].load() > 0.5f);
+    pedal_.setFreeze(params_[Freeze].load() > 0.5f);
+}
+
 double AudioEngine::outputLatencyMs() {
     std::lock_guard<std::mutex> guard(lock_);
     if (!output_) return -1;
@@ -92,7 +113,7 @@ oboe::DataCallbackResult AudioEngine::onBothStreamsReady(const void *inputData, 
     float *out = static_cast<float *>(outputData);
     const int inCh = getInputStream()->getChannelCount();
     const int outCh = getOutputStream()->getChannelCount();
-    const float target = volume_.load();
+    applyParams();
     float inPeak = 0.f, outPeak = 0.f;
 
     for (int i = 0; i < numOutputFrames; ++i) {
@@ -105,10 +126,7 @@ oboe::DataCallbackResult AudioEngine::onBothStreamsReady(const void *inputData, 
         inPeak = std::fmax(inPeak, std::fabs(x));
 
         float l, r;
-        reverb_.process(x, l, r);
-        gain_ += (target - gain_) * 0.0005f;
-        l *= gain_;
-        r *= gain_;
+        pedal_.process(x, l, r);
         // Proteção: nunca manda pico acima de 0 dBFS para a GP-180.
         l = std::fmax(-1.f, std::fmin(1.f, l));
         r = std::fmax(-1.f, std::fmin(1.f, r));

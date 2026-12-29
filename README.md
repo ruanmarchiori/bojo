@@ -16,4 +16,6 @@ Cada push na branch `main` roda o workflow `.github/workflows/apk.yml`, que comp
 
 ## Etapa atual
 
-**Etapa 1 — caminho do som:** abre a GP-180, recebe o violão e devolve um reverb simples, com um knob de volume e medidores de entrada e saída.
+**Etapa 2 — o Hall completo:** knobs Decay, Pre-delay, Mix, Tone e Mod; Size e Low End; Mid no "Avançado"; Persist e Freeze. O pre-delay já desconta os cerca de 50 ms do caminho USB. Os ajustes ficam salvos no tablet.
+
+Antes de compilar, o workflow roda os testes do som (`tests/dsp/hall_test.cpp`): se algum falhar, o APK não sai.

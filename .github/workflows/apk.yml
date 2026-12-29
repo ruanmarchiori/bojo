@@ -13,6 +13,13 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
+
+      # Testes do som (cauda, Freeze, Persist, pre-delay): se falharem, o APK não sai.
+      - name: Testes do DSP
+        run: |
+          g++ -std=c++17 -O2 -Wall -Wextra -I app/src/main/cpp tests/dsp/hall_test.cpp -o hall_test
+          ./hall_test
+
       - uses: actions/setup-java@v4
         with:
           distribution: temurin
