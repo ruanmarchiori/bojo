@@ -1,0 +1,12 @@
+.gradle/
+build/
+local.properties
+.idea/
+*.iml
+.cxx/
+.externalNativeBuild/
+# Chave de assinatura: nunca vai para o repositório (fica nos Secrets do GitHub).
+chave-assinatura/
+*.jks
+*.keystore
+*.p12
