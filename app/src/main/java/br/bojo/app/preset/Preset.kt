@@ -18,8 +18,12 @@ data class Preset(
     val name: String = "Meu som",
     /** Pedais na ordem da cadeia. */
     val pedals: List<PedalState> = emptyList(),
-    /** Cenas de A a H (etapa 5). */
+    /** Cenas de A a H (só as usadas). O nome da cena é a letra. */
     val scenes: List<Scene> = emptyList(),
+    /** Cena atual: 0 = A ... 7 = H. */
+    val scene: Int = 0,
+    /** Patch da GP-180 ligado a este preset (etapa 6 troca o preset junto com o patch). */
+    val patch: Int? = null,
 ) {
     fun pedal(id: String): PedalState? = pedals.firstOrNull { it.id == id }
 
@@ -27,7 +31,9 @@ data class Preset(
         copy(pedals = pedals.map { if (it.id == id) f(it) else it })
 
     companion object {
-        const val CURRENT_VERSION = 1
+        /** 2: cenas, cena atual e patch da GP-180. */
+        const val CURRENT_VERSION = 2
+        const val SCENES = "ABCDEFGH"
     }
 }
 
@@ -67,31 +73,26 @@ object PresetCodec {
 
     /** null se o arquivo não é um preset válido. */
     fun decode(text: String): Preset? = try {
-        json.decodeFromString(Preset.serializer(), text)
+        val p = json.decodeFromString(Preset.serializer(), text)
+        // Preset de uma versão anterior: os campos novos já vieram com o padrão; passa para a atual.
+        if (p.version < Preset.CURRENT_VERSION) p.copy(version = Preset.CURRENT_VERSION) else p
     } catch (e: Exception) {
         null
     }
 
-    /** O preset do primeiro uso: o Hall ligado e os outros pedais desligados, todos no padrão. */
-    fun default(): Preset = withCatalog(
-        Preset(pedals = listOf(PedalState(id = "hall-1", type = PedalCatalog.hall.type))),
+    /** O preset do primeiro uso: o Hall ligado e um Delay desligado, todos no padrão. */
+    fun default(): Preset = Preset(
+        pedals = listOf(
+            PedalState(id = "hall-1", type = PedalCatalog.hall.type),
+            PedalState(id = "delay-1", type = PedalCatalog.delay.type, on = false),
+        ),
     )
 
-    /**
-     * Garante um pedal de cada tipo do catálogo: os que faltam (pedais novos desta versão)
-     * entram no fim, desligados. Nada do que já estava no preset muda.
-     */
-    fun withCatalog(p: Preset): Preset {
-        val missing = PedalCatalog.all.filter { spec -> p.pedals.none { it.type == spec.type } }
-        if (missing.isEmpty()) return p
-        val ids = p.pedals.map { it.id }.toMutableSet()
-        val added = missing.map { spec ->
-            var n = 1
-            while ("${spec.type}-$n" in ids) n++
-            val id = "${spec.type}-$n"
-            ids += id
-            PedalState(id = id, type = spec.type, on = false)
-        }
-        return p.copy(pedals = p.pedals + added)
+    /** Id livre para mais um pedal desse tipo ("delay-2" se já existe "delay-1"). */
+    fun newId(p: Preset, type: String): String {
+        val ids = p.pedals.map { it.id }.toSet()
+        var n = 1
+        while ("$type-$n" in ids) n++
+        return "$type-$n"
     }
 }

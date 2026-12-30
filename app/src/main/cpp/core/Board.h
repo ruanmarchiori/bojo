@@ -11,7 +11,9 @@
 #include <array>
 #include <atomic>
 #include <cstdint>
+#include <cstring>
 #include <memory>
+#include <string>
 #include <vector>
 
 #include "core/Pedal.h"
@@ -86,19 +88,75 @@ private:
     float outGain_ = 1.f;
 };
 
-/** Uma cadeia montada: pedais na ordem do preset. */
+/**
+ * Uma cadeia montada: pedais na ordem do preset. Cada lugar é um pedal novo (add) ou o mesmo
+ * pedal que já está tocando (keep): mudar a ordem, pôr ou tirar pedais não corta a cauda dos
+ * que continuam.
+ */
 class Chain {
 public:
-    /** Devolve o índice do pedal na cadeia. */
+    /** Pedal novo. Devolve o índice do pedal na cadeia. */
     int add(std::unique_ptr<Pedal> p) {
         slots_.push_back(std::make_unique<PedalSlot>(std::move(p)));
+        take_.push_back(-1);
+        type_.emplace_back();
+        fresh_.push_back(true);
         return int(slots_.size()) - 1;
     }
+
+    /**
+     * O pedal que está no lugar `oldSlot` da última cadeia publicada, do jeito que está (cauda,
+     * knobs, liga/desliga). Se lá não houver um pedal desse tipo, o lugar fica mudo.
+     */
+    int keep(int oldSlot, const char *type) {
+        slots_.emplace_back();
+        take_.push_back(oldSlot);
+        type_.emplace_back(type ? type : "");
+        fresh_.push_back(false);
+        return int(slots_.size()) - 1;
+    }
+
     int size() const { return int(slots_.size()); }
+    /** null num lugar guardado (keep) que ainda não recebeu o pedal. */
     PedalSlot *slot(int i) { return (i >= 0 && i < size()) ? slots_[size_t(i)].get() : nullptr; }
 
+    /** Só os pedais novos: os guardados já estão prontos e tocando. */
     void init(float fs, float latencyMs) {
-        for (auto &s : slots_) s->init(fs, latencyMs);
+        for (size_t i = 0; i < slots_.size(); ++i)
+            if (slots_[i] && fresh_[i]) s_init(*slots_[i], fs, latencyMs);
+    }
+
+    /**
+     * Thread de áudio, na troca: pega os pedais guardados da cadeia que estava tocando.
+     * Só move ponteiros (nada de memória nova).
+     */
+    void adoptFrom(Chain &old) {
+        for (size_t i = 0; i < slots_.size(); ++i) {
+            const int k = take_[i];
+            if (k < 0) continue;
+            take_[i] = -1;
+            if (k < old.size() && old.slots_[size_t(k)] &&
+                std::strcmp(old.slots_[size_t(k)]->pedal().type(), type_[i].c_str()) == 0)
+                slots_[i] = std::move(old.slots_[size_t(k)]);
+        }
+    }
+
+    /**
+     * Thread da tela: `pend` foi publicada mas nunca tocou. Os lugares guardados apontam para ela;
+     * passam a apontar para a cadeia que está tocando (ou pegam o pedal novo que estava nela).
+     */
+    void resolveThrough(Chain &pend) {
+        for (size_t i = 0; i < slots_.size(); ++i) {
+            const int k = take_[i];
+            if (k < 0) continue;
+            if (k >= pend.size()) { take_[i] = -1; continue; }
+            if (auto &s = pend.slots_[size_t(k)]) {
+                take_[i] = -1;
+                if (std::strcmp(s->pedal().type(), type_[i].c_str()) == 0) slots_[i] = std::move(s);
+            } else {
+                take_[i] = pend.take_[size_t(k)];
+            }
+        }
     }
 
     /** Entrada mono (o violão) → saída estéreo só com os efeitos. n <= kMaxBlock. */
@@ -106,6 +164,7 @@ public:
         std::fill(outL, outL + n, 0.f);
         std::fill(outR, outR + n, 0.f);
         for (auto &s : slots_) {
+            if (!s) continue;
             for (int i = 0; i < n; ++i) {  // seco + efeitos anteriores
                 bufL_[size_t(i)] = in[i] + outL[i];
                 bufR_[size_t(i)] = in[i] + outR[i];
@@ -121,7 +180,12 @@ public:
     uint32_t generation = 0;
 
 private:
+    static void s_init(PedalSlot &s, float fs, float latencyMs) { s.init(fs, latencyMs); }
+
     std::vector<std::unique_ptr<PedalSlot>> slots_;
+    std::vector<int> take_;           // lugar na cadeia anterior (-1 = pedal novo ou já resolvido)
+    std::vector<std::string> type_;   // tipo esperado no lugar guardado
+    std::vector<bool> fresh_;         // pedal novo: precisa de init
     std::array<float, kMaxBlock> bufL_{}, bufR_{}, wetL_{}, wetR_{};
 };
 
@@ -148,6 +212,8 @@ public:
         delete pending_.exchange(nullptr);
         delete retired_.exchange(nullptr);
         current_.reset();
+        fading_.reset();
+        gainsReady_ = false;
         head_.store(tail_.load());
         fs_.store(fs);
     }
@@ -159,10 +225,28 @@ public:
         const float fs = fs_.load();
         if (fs <= 0.f || !chain) return false;
         collect();
+        // A anterior nunca chegou ao áudio: os lugares guardados passam a apontar através dela.
+        if (Chain *old = pending_.exchange(nullptr)) {
+            chain->resolveThrough(*old);
+            delete old;
+        }
         chain->generation = ++generation_;
         chain->init(fs, kLatencyMs);
-        delete pending_.exchange(chain.release());  // a anterior nunca chegou ao áudio
+        pending_.store(chain.release());
         return true;
+    }
+
+    /** Ganho de entrada (o que os pedais ouvem) e de saída (o efeito). 1 = sem mudança. */
+    void setGains(float in, float out) {
+        inGainTarget_.store(std::max(0.f, in));
+        outGainTarget_.store(std::max(0.f, out));
+    }
+
+    /** Copia as últimas `n` amostras da entrada (sem o ganho), para o afinador. n <= kRing/2. */
+    void readInput(float *dst, int n) const {
+        n = std::min(n, int(kRing / 2));
+        const uint32_t end = ringPos_.load(std::memory_order_acquire);
+        for (int i = 0; i < n; ++i) dst[i] = ring_[(end - uint32_t(n) + uint32_t(i)) % kRing];
     }
 
     /** Knob ou chave de um pedal da última cadeia publicada. */
@@ -184,21 +268,51 @@ public:
     // ---- thread de áudio ----
 
     void process(const float *in, float *outL, float *outR, int n) {
-        if (!retired_.load(std::memory_order_acquire)) {
+        // Troca só quando a anterior já saiu de cena (sem cadeia sumindo nem esperando ser liberada).
+        if (!retired_.load(std::memory_order_acquire) && !fading_) {
             if (Chain *p = pending_.exchange(nullptr)) {
-                retired_.store(current_.release(), std::memory_order_release);
+                if (current_) {
+                    p->adoptFrom(*current_);
+                    fading_ = std::move(current_);  // o que sobrou (pedais tirados) some em 100 ms
+                    fadeGain_ = 1.f;
+                }
                 current_.reset(p);
             }
         }
         drain();
-        if (!current_) {
-            std::fill(outL, outL + n, 0.f);
-            std::fill(outR, outR + n, 0.f);
-            return;
-        }
+        const float fs = fs_.load(std::memory_order_relaxed);
+        const float gStep = 1.f / (0.02f * std::max(fs, 1000.f));
+        const float fadeStep = 1.f / (0.1f * std::max(fs, 1000.f));
+        const float inT = inGainTarget_.load(std::memory_order_relaxed);
+        const float outT = outGainTarget_.load(std::memory_order_relaxed);
+        if (!gainsReady_) { inGain_ = inT; outGain_ = outT; gainsReady_ = true; }
+
+        uint32_t pos = ringPos_.load(std::memory_order_relaxed);
+        for (int i = 0; i < n; ++i) ring_[(pos + uint32_t(i)) % kRing] = in[i];
+        ringPos_.store(pos + uint32_t(n), std::memory_order_release);
+
         for (int off = 0; off < n; off += kMaxBlock) {
             const int m = std::min(kMaxBlock, n - off);
-            current_->process(in + off, outL + off, outR + off, m);
+            float *l = outL + off, *r = outR + off;
+            float og[kMaxBlock];
+            for (int i = 0; i < m; ++i) {
+                inGain_ += std::clamp(inT - inGain_, -gStep, gStep);
+                outGain_ += std::clamp(outT - outGain_, -gStep, gStep);
+                gin_[size_t(i)] = in[off + i] * inGain_;
+                og[i] = outGain_;
+            }
+            if (current_) current_->process(gin_.data(), l, r, m);
+            else { std::fill(l, l + m, 0.f); std::fill(r, r + m, 0.f); }
+            if (fading_) {
+                fading_->process(gin_.data(), fadeL_.data(), fadeR_.data(), m);
+                for (int i = 0; i < m; ++i) {
+                    fadeGain_ = std::max(0.f, fadeGain_ - fadeStep);
+                    l[i] += fadeL_[size_t(i)] * fadeGain_;
+                    r[i] += fadeR_[size_t(i)] * fadeGain_;
+                }
+                if (fadeGain_ <= 0.f) retired_.store(fading_.release(), std::memory_order_release);
+            }
+            for (int i = 0; i < m; ++i) { l[i] *= og[i]; r[i] *= og[i]; }
         }
     }
 
@@ -231,6 +345,15 @@ private:
     std::array<Command, kQueue> queue_{};
     std::atomic<uint32_t> head_{0}, tail_{0};
     std::unique_ptr<Chain> current_;
+    std::unique_ptr<Chain> fading_;  // cadeia anterior sumindo (só a thread de áudio mexe)
+    float fadeGain_ = 0.f;
+    std::array<float, kMaxBlock> gin_{}, fadeL_{}, fadeR_{};
+    std::atomic<float> inGainTarget_{1.f}, outGainTarget_{1.f};
+    float inGain_ = 1.f, outGain_ = 1.f;
+    bool gainsReady_ = false;
+    static constexpr uint32_t kRing = 8192;  // potência de 2: o contador pode dar a volta
+    std::array<float, kRing> ring_{};
+    std::atomic<uint32_t> ringPos_{0};
     std::atomic<Chain *> pending_{nullptr};
     std::atomic<Chain *> retired_{nullptr};
     std::atomic<float> fs_{0.f};

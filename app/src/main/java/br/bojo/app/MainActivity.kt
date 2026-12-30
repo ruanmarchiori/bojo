@@ -38,10 +38,12 @@ import androidx.compose.ui.unit.sp
 import androidx.core.content.ContextCompat
 import androidx.lifecycle.lifecycleScope
 import br.bojo.app.pedals.PedalCatalog
-import br.bojo.app.preset.PedalState
+import br.bojo.app.preset.PresetCodec
 import br.bojo.app.state.BojoStore
 import br.bojo.app.tempo.TapTempo
 import br.bojo.app.tempo.msToBpm
+import br.bojo.app.tuner.Afinador
+import br.bojo.app.tuner.Leitura
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
@@ -67,6 +69,23 @@ class MainActivity : ComponentActivity() {
     private val pickIr = registerForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
         val pedalId = importFor
         if (uri != null && pedalId != null) importIr(uri, pedalId)
+    }
+
+    // Exportar o preset aberto num arquivo .json escolhido pelo usuário.
+    private val exportPreset = registerForActivityResult(ActivityResultContracts.CreateDocument("application/json")) { uri ->
+        if (uri != null) runCatching {
+            contentResolver.openOutputStream(uri)?.use { it.write(app.store.json().toByteArray()) }
+        }.onSuccess { notice.value = "Preset exportado." }.onFailure { notice.value = "Não deu para exportar o preset." }
+    }
+
+    // Importar um preset de arquivo: entra na lista e abre.
+    private val importPreset = registerForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
+        if (uri == null) return@registerForActivityResult
+        val p = runCatching {
+            contentResolver.openInputStream(uri)?.use { it.readBytes().toString(Charsets.UTF_8) }
+        }.getOrNull()?.let { PresetCodec.decode(it) }
+        if (p == null) notice.value = "Esse arquivo não é um preset do Bojo."
+        else { app.import(p); notice.value = "Preset importado: ${p.name}" }
     }
 
     // Microfone (para ouvir a GP-180) e, no Android 13+, a notificação de "Bojo ativo".
@@ -110,6 +129,7 @@ class MainActivity : ComponentActivity() {
         setContent {
             MaterialTheme(colorScheme = darkColorScheme(primary = Ambar, background = Madeira, surface = Painel)) {
                 Tela(
+                    app = app,
                     store = app.store,
                     device = device.value,
                     running = running.value,
@@ -121,6 +141,10 @@ class MainActivity : ComponentActivity() {
                         importFor = pedalId
                         pickIr.launch(arrayOf("audio/wav", "audio/x-wav", "audio/vnd.wave", "audio/*"))
                     },
+                    onDeleteIr = { name -> deleteIr(name) },
+                    onExport = { exportPreset.launch(safeFileName(app.store.preset.name) + ".json") },
+                    onImportPreset = { importPreset.launch(arrayOf("application/json", "text/*", "*/*")) },
+                    onNotice = { notice.value = it },
                     midiName = midiName.value,
                     onTick = {
                         running.value = AudioEngine.isRunning
@@ -171,6 +195,7 @@ class MainActivity : ComponentActivity() {
         if (code == 0) {
             // O áudio abriu do zero: monta a cadeia de pedais com o estado atual.
             app.store.pushChain()
+            app.applyGains()
             AudioService.start(this)
         }
         running.value = code == 0
@@ -205,6 +230,10 @@ class MainActivity : ComponentActivity() {
             }
             result.onSuccess { name ->
                 irFiles.value = app.irFiles()
+                if (pedalId.isEmpty()) {
+                    notice.value = "IR importado: $name"
+                    return@onSuccess
+                }
                 app.store.setFile(pedalId, "ir", name)
                 notice.value = if (pedalId in app.store.state.value.badFiles) {
                     "$name foi guardado, mas o formato não é aceito (use WAV PCM 16/24/32 bits ou float). Ficou o IR embutido."
@@ -213,6 +242,14 @@ class MainActivity : ComponentActivity() {
                 }
             }.onFailure { notice.value = "Não deu para importar o IR: ${it.message}" }
         }
+    }
+
+    /** Apaga um IR importado; os pedais deste preset que usavam ele voltam para o embutido. */
+    private fun deleteIr(name: String) {
+        File(app.irDir, name).delete()
+        irFiles.value = app.irFiles()
+        app.store.preset.pedals.filter { it.files["ir"] == name }.forEach { app.store.setFile(it.id, "ir", "") }
+        notice.value = "IR apagado: $name"
     }
 
     // O fluxo caiu (cabo mexeu, outro app pegou o áudio): tenta de novo a cada 2 s.
@@ -226,8 +263,22 @@ class MainActivity : ComponentActivity() {
     }
 }
 
+/** Nome de arquivo sem caracteres problemáticos. */
+private fun safeFileName(name: String): String =
+    name.replace(Regex("[^\\p{L}\\p{N} ._-]"), "_").trim().ifEmpty { "preset" }.take(60)
+
+/** Qual janela está aberta por cima do pedalboard. */
+private sealed interface Janelas {
+    data class Ajuste(val id: String) : Janelas
+    data class Por(val at: Int) : Janelas
+    data object Afinador : Janelas
+    data object Arquivos : Janelas
+    data object Salvar : Janelas
+}
+
 @Composable
 private fun Tela(
+    app: BojoApp,
     store: BojoStore,
     device: UsbAudio?,
     running: Boolean,
@@ -236,6 +287,10 @@ private fun Tela(
     irFiles: List<String>,
     notice: String?,
     onImportIr: (pedalId: String) -> Unit,
+    onDeleteIr: (String) -> Unit,
+    onExport: () -> Unit,
+    onImportPreset: () -> Unit,
+    onNotice: (String?) -> Unit,
     midiName: String?,
     onTick: () -> Unit,
 ) {
@@ -243,9 +298,12 @@ private fun Tela(
     var inLevel by remember { mutableFloatStateOf(0f) }
     var outLevel by remember { mutableFloatStateOf(0f) }
     var cpu by remember { mutableFloatStateOf(0f) }
-    var selected by remember { mutableStateOf<String?>(null) }
-    var info by remember { mutableStateOf("") }
+    var janela by remember { mutableStateOf<Janelas?>(null) }
+    var leitura by remember { mutableStateOf<Leitura?>(null) }
+    var tapMs by remember { mutableStateOf<Float?>(null) }
     val board by store.state.collectAsState()
+    val gains by app.gains.collectAsState()
+    val presets by app.presets.collectAsState()
 
     LaunchedEffect(Unit) {
         while (true) {
@@ -254,227 +312,191 @@ private fun Tela(
             inLevel = max(AudioEngine.inputLevel(), inLevel * 0.85f)
             outLevel = max(AudioEngine.outputLevel(), outLevel * 0.85f)
             cpu = if (AudioEngine.isRunning) max(AudioEngine.cpuLoad(), cpu * 0.97f) else 0f
-            info = if (AudioEngine.isRunning) {
-                val lat = AudioEngine.outputLatencyMs
-                "${AudioEngine.sampleRate} Hz · entrada ${AudioEngine.inputChannels} canais" +
-                    (if (lat > 0) " · saída ~${lat.toInt()} ms" else "")
-            } else ""
             delay(50)
         }
     }
+    // Afinador: lê a nota 12 vezes por segundo só enquanto está aberto.
+    LaunchedEffect(janela == Janelas.Afinador) {
+        if (janela != Janelas.Afinador) return@LaunchedEffect
+        var semNota = 0
+        while (true) {
+            val hz = withContext(Dispatchers.Default) { AudioEngine.tunerHz() }
+            val nova = Afinador.ler(hz)
+            if (nova != null) {
+                semNota = 0
+                val antes = leitura
+                // Suaviza o ponteiro quando a nota não mudou.
+                leitura = if (antes != null && antes.nota == nova.nota && antes.oitava == nova.oitava) {
+                    nova.copy(cents = antes.cents * 0.6f + nova.cents * 0.4f)
+                } else nova
+            } else if (++semNota > 8) leitura = null
+            delay(80)
+        }
+    }
+    // Avisos somem depois de alguns segundos.
+    LaunchedEffect(notice) {
+        if (notice != null) { delay(6000); onNotice(null) }
+    }
 
-    Column(
-        Modifier.fillMaxSize().background(Madeira).padding(horizontal = 28.dp, vertical = 20.dp),
-        verticalArrangement = Arrangement.spacedBy(16.dp),
-    ) {
-        Row(verticalAlignment = Alignment.CenterVertically) {
-            Text("Bojo", color = Ambar, fontSize = 32.sp, fontWeight = FontWeight.Bold)
-            Spacer(Modifier.width(16.dp))
-            Text("etapa 3 · ${board.preset.name}", color = TextoSuave, fontSize = 16.sp)
-            Spacer(Modifier.weight(1f))
-            Estado(device, running)
+    val preset = board.preset
+    val aviso = when {
+        error != null -> error
+        !hasMic -> "Permita o acesso ao áudio para o app ouvir a GP-180."
+        device == null -> "Ligue a GP-180 no tablet pelo cabo USB-C."
+        !running -> "Conectando o áudio da ${device.name}…"
+        notice != null -> notice
+        else -> null
+    }
+    val alerta = error != null || !hasMic || device == null || !running
+
+    // Tempo mostrado na barra: o clock da GP-180, senão o primeiro delay, senão o último tap.
+    val delayPedal = preset.pedals.firstOrNull { PedalCatalog.byType(it.type)?.tempoKey != null }
+    val bpmText = run {
+        val spec = delayPedal?.let { PedalCatalog.byType(it.type) }
+        val follows = spec?.knob("sync")?.let { delayPedal.value(it) >= 0.5f } == true
+        val ms = spec?.tempoKey?.let { spec.knob(it) }?.let { delayPedal.value(it) }
+        val clock = board.clockBpm
+        when {
+            clock != null && (delayPedal == null || follows) -> String.format(ptBR, "%.1f · GP-180", clock)
+            ms != null -> String.format(ptBR, "%.1f", msToBpm(ms))
+            tapMs != null -> String.format(ptBR, "%.1f · tap", msToBpm(tapMs!!))
+            else -> "—"
+        }
+    }
+    val gp = when {
+        device == null -> "GP-180 desligada" to Vermelho
+        running -> "GP-180" + (if (midiName != null) " · MIDI" else "") to Verde
+        else -> "GP-180 · conectando" to Ambar
+    }
+
+    Box(Modifier.fillMaxSize().background(Madeira)) {
+        Column(Modifier.fillMaxSize()) {
+            Rack(
+                preset = preset,
+                scenes = remember(preset) { store.sceneNames() },
+                gains = gains,
+                inLevel = inLevel,
+                outLevel = outLevel,
+                onGains = { i, o -> app.setGains(i, o) },
+                onPreset = { app.stepPreset(it) },
+                onScene = { store.selectScene(it) },
+            )
+            Pedalboard(
+                pedals = preset.pedals,
+                frozen = board.frozen,
+                aviso = aviso,
+                alerta = alerta,
+                onKnob = { id, k, v -> store.setKnob(id, k, v) },
+                onToggle = { store.toggleOn(it) },
+                onOpen = { janela = Janelas.Ajuste(it) },
+                modifier = Modifier.weight(1f),
+            )
+            Cadeia(
+                pedals = preset.pedals,
+                onAdd = { janela = Janelas.Por(it) },
+                onMove = { a, b -> store.movePedal(a, b) },
+                onOpen = { janela = Janelas.Ajuste(it) },
+            )
+            BarraInferior(
+                bpm = bpmText,
+                gp = gp,
+                cpu = cpu,
+                onTuner = { janela = Janelas.Afinador },
+                onTap = {
+                    tap.tap(System.nanoTime())?.let { ms -> tapMs = ms; store.setTempoMs(ms) }
+                },
+                onFiles = { janela = Janelas.Arquivos },
+                onSave = { janela = Janelas.Salvar },
+            )
         }
 
-        Row(Modifier.fillMaxWidth().weight(1f), horizontalArrangement = Arrangement.spacedBy(20.dp)) {
-            Column(
-                Modifier.width(270.dp).fillMaxHeight().clip(RoundedCornerShape(18.dp)).background(Painel).padding(20.dp),
-            ) {
-                Text("Medidores", color = TextoClaro, fontSize = 17.sp, fontWeight = FontWeight.SemiBold)
-                Spacer(Modifier.height(14.dp))
-                Medidor("Entrada (violão da GP-180)", inLevel)
-                Spacer(Modifier.height(12.dp))
-                Medidor("Saída (só o efeito)", outLevel)
-                Spacer(Modifier.height(12.dp))
-                Carga(cpu)
-                Spacer(Modifier.height(10.dp))
-                Text(info, color = TextoSuave, fontSize = 12.sp)
-                Spacer(Modifier.weight(1f))
-                val aviso = when {
-                    error != null -> error
-                    !hasMic -> "Permita o acesso ao áudio para o app ouvir a GP-180."
-                    device == null -> "Ligue a GP-180 no tablet pelo cabo USB-C."
-                    !running -> "Conectando o áudio da ${device.name}…"
-                    notice != null -> notice
-                    else -> "O som seco vai direto da GP-180 para a mesa. Aqui sai só o reverb."
-                }
-                val alerta = error != null || !hasMic || (device != null && !running)
-                Text(aviso, color = if (alerta) Vermelho else TextoSuave, fontSize = 13.sp)
-            }
-
-            // Etapa 3: um pedal de cada vez, escolhido nas abas. A cadeia arrastável vem na etapa 5.
-            val pedals = board.preset.pedals.filter { PedalCatalog.byType(it.type) != null }
-            val pedal = pedals.firstOrNull { it.id == selected } ?: pedals.firstOrNull()
-            Column(Modifier.weight(1f).fillMaxHeight(), verticalArrangement = Arrangement.spacedBy(12.dp)) {
-                Abas(pedals, pedal?.id) { selected = it }
+        val fechar = { janela = null }
+        when (val j = janela) {
+            is Janelas.Ajuste -> {
+                val pedal = preset.pedal(j.id)
                 val spec = pedal?.let { PedalCatalog.byType(it.type) }
-                if (pedal != null && spec != null) {
-                    key(pedal.id) {
-                        PedalView(
-                            spec = spec,
-                            state = pedal,
-                            frozen = pedal.id in board.frozen,
-                            onKnob = { k, v -> store.setKnob(pedal.id, k, v) },
-                            onToggleOn = { store.toggleOn(pedal.id) },
-                            onTogglePersist = { store.togglePersist(pedal.id) },
-                            onToggleFreeze = { store.toggleFreeze(pedal.id) },
-                            modifier = Modifier.fillMaxWidth().weight(1f),
-                            extra = when {
-                                spec.fileKey != null -> {
-                                    {
-                                        EscolhaIr(
-                                            current = pedal.files[spec.fileKey].orEmpty(),
-                                            files = irFiles,
-                                            bad = pedal.id in board.badFiles,
-                                            onPick = { store.setFile(pedal.id, spec.fileKey, it) },
-                                            onImport = { onImportIr(pedal.id) },
-                                        )
+                if (pedal == null || spec == null) LaunchedEffect(j) { janela = null }
+                else Sobre(fechar) {
+                    Column(Modifier.fillMaxWidth(0.9f).fillMaxHeight(0.92f)) {
+                        Row(Modifier.fillMaxWidth().padding(bottom = 8.dp), verticalAlignment = Alignment.CenterVertically) {
+                            Botao("Remover da cadeia", onClick = { store.removePedal(pedal.id); janela = null }, cor = Vermelho)
+                            Spacer(Modifier.weight(1f))
+                            Botao("Fechar ✕", onClick = fechar)
+                        }
+                        key(pedal.id) {
+                            PedalView(
+                                spec = spec,
+                                state = pedal,
+                                frozen = pedal.id in board.frozen,
+                                onKnob = { k, v -> store.setKnob(pedal.id, k, v) },
+                                onToggleOn = { store.toggleOn(pedal.id) },
+                                onTogglePersist = { store.togglePersist(pedal.id) },
+                                onToggleFreeze = { store.toggleFreeze(pedal.id) },
+                                modifier = Modifier.fillMaxWidth().weight(1f),
+                                extra = when {
+                                    spec.fileKey != null -> {
+                                        {
+                                            EscolhaIr(
+                                                current = pedal.files[spec.fileKey].orEmpty(),
+                                                files = irFiles,
+                                                bad = pedal.id in board.badFiles,
+                                                onPick = { store.setFile(pedal.id, spec.fileKey, it) },
+                                                onImport = { onImportIr(pedal.id) },
+                                            )
+                                        }
                                     }
-                                }
-                                spec.tempoKey != null -> {
-                                    {
-                                        val tk = spec.tempoKey
-                                        PainelTempo(
-                                            ms = pedal.value(spec.knob(tk)!!),
-                                            followsClock = spec.knob("sync")?.let { pedal.value(it) >= 0.5f } == true,
-                                            clockBpm = board.clockBpm,
-                                            midiName = midiName,
-                                            onTap = {
-                                                tap.tap(System.nanoTime())?.let { ms -> store.setKnob(pedal.id, tk, ms) }
-                                            },
-                                        )
+                                    spec.tempoKey != null -> {
+                                        {
+                                            val tk = spec.tempoKey
+                                            PainelTempo(
+                                                ms = pedal.value(spec.knob(tk)!!),
+                                                followsClock = spec.knob("sync")?.let { pedal.value(it) >= 0.5f } == true,
+                                                clockBpm = board.clockBpm,
+                                                midiName = midiName,
+                                                onTap = {
+                                                    tap.tap(System.nanoTime())?.let { ms -> store.setKnob(pedal.id, tk, ms) }
+                                                },
+                                            )
+                                        }
                                     }
-                                }
-                                else -> null
-                            },
-                        )
+                                    else -> null
+                                },
+                            )
+                        }
                     }
                 }
             }
-        }
-    }
-}
-
-/** Abas dos pedais: o nome e um LED aceso quando o pedal está ligado. */
-@Composable
-private fun Abas(pedals: List<PedalState>, selected: String?, onSelect: (String) -> Unit) {
-    Row(Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-        pedals.forEach { p ->
-            val spec = PedalCatalog.byType(p.type) ?: return@forEach
-            val sel = p.id == selected
-            Row(
-                Modifier.clip(RoundedCornerShape(12.dp))
-                    .background(if (sel) Color(spec.colorTop) else Painel)
-                    .border(2.dp, if (sel) Ambar else Color.Transparent, RoundedCornerShape(12.dp))
-                    .clickable { onSelect(p.id) }
-                    .padding(horizontal = 16.dp, vertical = 12.dp),
-                verticalAlignment = Alignment.CenterVertically,
-            ) {
-                Led(p.on, Ambar, 10.dp)
-                Spacer(Modifier.width(8.dp))
-                Text(spec.name, color = if (sel) TextoClaro else TextoSuave, fontSize = 16.sp, fontWeight = FontWeight.SemiBold)
+            is Janelas.Por -> Sobre(fechar) {
+                ListaPedais(onPick = { type ->
+                    val id = store.addPedal(type, j.at)
+                    janela = id?.let { Janelas.Ajuste(it) }
+                }, onClose = fechar)
             }
-        }
-    }
-}
-
-/** Escolha do IR: o embutido ou um dos arquivos importados; e o botão de importar. */
-@Composable
-private fun EscolhaIr(
-    current: String,
-    files: List<String>,
-    bad: Boolean,
-    onPick: (String) -> Unit,
-    onImport: () -> Unit,
-) {
-    var open by remember { mutableStateOf(false) }
-    Column(Modifier.width(260.dp)) {
-        Text("IR", color = TextoClaro, fontSize = 13.sp, fontWeight = FontWeight.SemiBold)
-        Spacer(Modifier.height(6.dp))
-        Box {
-            Text(
-                (if (current.isEmpty()) "Embutido (sala média)" else current) + "  ▾",
-                color = Gelo, fontSize = 15.sp, maxLines = 1,
-                modifier = Modifier.fillMaxWidth().clip(RoundedCornerShape(10.dp)).background(Color(0x33000000))
-                    .clickable { open = true }.padding(horizontal = 12.dp, vertical = 10.dp),
-            )
-            DropdownMenu(expanded = open, onDismissRequest = { open = false }) {
-                DropdownMenuItem(text = { Text("Embutido (sala média)") }, onClick = { open = false; onPick("") })
-                files.forEach { f -> DropdownMenuItem(text = { Text(f) }, onClick = { open = false; onPick(f) }) }
+            Janelas.Afinador -> Sobre(fechar) { AfinadorView(leitura, fechar) }
+            Janelas.Arquivos -> Sobre(fechar) {
+                ArquivosView(
+                    irs = irFiles,
+                    onImportIr = { onImportIr("") },
+                    onDeleteIr = onDeleteIr,
+                    onExport = onExport,
+                    onImportPreset = { janela = null; onImportPreset() },
+                    onClose = fechar,
+                )
             }
+            Janelas.Salvar -> Sobre(fechar) {
+                SalvarView(
+                    preset = preset,
+                    canDelete = presets.size > 1,
+                    onRename = { store.setName(it); onNotice("Nome salvo.") },
+                    onPatch = { store.setPatch(it); onNotice(if (it == null) "Sem patch da GP-180." else "Ligado ao patch $it da GP-180.") },
+                    onSaveAs = { app.saveAs(it); janela = null; onNotice("Preset novo salvo.") },
+                    onDelete = { app.deleteCurrent(); janela = null },
+                    onClose = fechar,
+                )
+            }
+            null -> {}
         }
-        Spacer(Modifier.height(8.dp))
-        Text(
-            "Importar WAV…", color = Ambar, fontSize = 14.sp, fontWeight = FontWeight.SemiBold,
-            modifier = Modifier.clip(RoundedCornerShape(8.dp)).clickable { onImport() }.padding(4.dp),
-        )
-        if (bad) Text("Não deu para ler este arquivo; tocando o IR embutido.", color = Vermelho, fontSize = 12.sp)
     }
 }
 
-/** Tempo do delay: de onde vem (clock da GP-180, tap ou knob) e o botão Tap. */
-@Composable
-private fun PainelTempo(ms: Float, followsClock: Boolean, clockBpm: Float?, midiName: String?, onTap: () -> Unit) {
-    val bpm = msToBpm(ms)
-    val origem = when {
-        followsClock && clockBpm != null -> "seguindo o tap da GP-180"
-        followsClock && midiName != null -> "sem clock: ligue Clock Out (USB) na GP-180"
-        followsClock -> "GP-180 MIDI não encontrada; vale o knob e o Tap"
-        else -> "tempo pelo knob e pelo Tap"
-    }
-    Row(verticalAlignment = Alignment.CenterVertically) {
-        Column(Modifier.width(230.dp)) {
-            Text("TEMPO", color = TextoClaro, fontSize = 13.sp, fontWeight = FontWeight.SemiBold)
-            Spacer(Modifier.height(4.dp))
-            Text(
-                String.format(java.util.Locale.forLanguageTag("pt-BR"), "♩ = %.1f bpm", bpm),
-                color = Gelo, fontSize = 20.sp, fontWeight = FontWeight.Medium,
-            )
-            Text(origem, color = if (followsClock && clockBpm != null) Verde else TextoSuave, fontSize = 12.sp)
-        }
-        Spacer(Modifier.width(12.dp))
-        Footswitch("Tap", onTap, 62.dp)
-    }
-}
-
-/** Carga do processador: quanto do tempo de cada bloco de áudio o app gasta. Acima de ~80%, risco de estalos. */
-@Composable
-private fun Carga(load: Float) {
-    val pct = (load * 100).toInt()
-    Text("Processador: $pct%", color = if (load > 0.8f) Vermelho else TextoSuave, fontSize = 13.sp)
-    Spacer(Modifier.height(6.dp))
-    Box(Modifier.fillMaxWidth().height(10.dp).clip(RoundedCornerShape(5.dp)).background(Color(0xFF14100D))) {
-        Box(
-            Modifier.fillMaxHeight().fillMaxWidth(load.coerceIn(0f, 1f)).clip(RoundedCornerShape(5.dp))
-                .background(if (load > 0.8f) Vermelho else if (load > 0.5f) Ambar else Verde),
-        )
-    }
-}
-
-@Composable
-private fun Estado(device: UsbAudio?, running: Boolean) {
-    val (texto, cor) = when {
-        device == null -> "GP-180 não conectada" to Vermelho
-        running -> "${device.name} · áudio ativo" to Verde
-        else -> "${device.name} · conectando" to Ambar
-    }
-    Row(verticalAlignment = Alignment.CenterVertically) {
-        Box(Modifier.size(12.dp).clip(RoundedCornerShape(6.dp)).background(cor))
-        Spacer(Modifier.width(8.dp))
-        Text(texto, color = TextoClaro, fontSize = 15.sp)
-    }
-}
-
-/** Medidor em dB (-60 a 0), verde, com aviso vermelho perto do topo. */
-@Composable
-private fun Medidor(rotulo: String, nivel: Float) {
-    val db = if (nivel > 0.000_001f) 20 * log10(nivel) else -60f
-    val frac = ((db + 60f) / 60f).coerceIn(0f, 1f)
-    Text(rotulo, color = TextoSuave, fontSize = 13.sp)
-    Spacer(Modifier.height(6.dp))
-    Box(Modifier.fillMaxWidth().height(14.dp).clip(RoundedCornerShape(7.dp)).background(Color(0xFF14100D))) {
-        Box(
-            Modifier.fillMaxHeight().fillMaxWidth(frac).clip(RoundedCornerShape(7.dp))
-                .background(if (db > -3f) Vermelho else Verde),
-        )
-    }
-}
+private val ptBR: java.util.Locale = java.util.Locale.forLanguageTag("pt-BR")

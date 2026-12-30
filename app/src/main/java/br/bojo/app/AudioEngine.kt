@@ -23,6 +23,12 @@ object AudioEngine : EngineLink {
     override fun paramIndex(type: String, key: String): Int = nativeParamIndex(type, key)
     override fun chainBegin() = nativeChainBegin()
     override fun chainAdd(type: String): Int = nativeChainAdd(type)
+    override fun chainKeep(oldSlot: Int, type: String): Int = nativeChainKeep(oldSlot, type)
+
+    /** Knobs Input e Output do rack (1 = sem mudança). */
+    fun setGains(input: Float, output: Float) = nativeSetGains(input, output)
+    /** Nota do violão agora, em Hz (0 = sem nota clara). */
+    fun tunerHz(): Float = nativeTunerHz()
     override fun chainParam(slot: Int, param: Int, value: Float) = nativeChainParam(slot, param, value)
     override fun chainFlags(slot: Int, on: Boolean, persist: Boolean, freeze: Boolean) =
         nativeChainFlags(slot, on, persist, freeze)
@@ -44,6 +50,9 @@ object AudioEngine : EngineLink {
     private external fun nativeParamIndex(type: String, key: String): Int
     private external fun nativeChainBegin()
     private external fun nativeChainAdd(type: String): Int
+    private external fun nativeChainKeep(oldSlot: Int, type: String): Int
+    private external fun nativeSetGains(input: Float, output: Float)
+    private external fun nativeTunerHz(): Float
     private external fun nativeChainParam(slot: Int, param: Int, value: Float)
     private external fun nativeChainFlags(slot: Int, on: Boolean, persist: Boolean, freeze: Boolean)
     private external fun nativeChainCommit(): Boolean

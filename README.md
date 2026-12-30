@@ -16,6 +16,12 @@ Cada push na branch `main` roda o workflow `.github/workflows/apk.yml`, que comp
 
 ## Etapa atual
 
+**Etapa 5 — pedalboard realista:** a tela agora tem o rack no topo (knobs Input e Output, medidores, visor do preset com as setas ‹ › e o patch da GP-180 ligado a ele, e as cenas A–H), os pedais desenhados lado a lado sobre madeira (4 knobs, LED e footswitch; tocar no corpo abre o ajuste fino com todos os knobs), a faixa da cadeia embaixo (o "+" põe qualquer pedal do catálogo, pode haver dois do mesmo tipo; segurar e arrastar muda a ordem) e a barra inferior (afinador, Tap com o BPM, estado da GP-180, "Meus arquivos" e Salvar).
+- Mudar a ordem, pôr ou tirar pedais não corta a cauda dos que continuam: o motor reaproveita o mesmo pedal na cadeia nova, e o pedal tirado some em 100 ms, sem estalo.
+- Cada preset guarda até 8 cenas (quais pedais ligados e os knobs). Trocar de cena só muda valores, sem remontar a cadeia: a cauda continua. Cena vazia começa como cópia da atual.
+- Vários presets salvos, cada um num arquivo; as setas do visor passam de um para outro (em ordem de patch da GP-180). "Salvar" renomeia, liga a um patch, salva como novo e apaga. "Meus arquivos" importa e apaga IRs e exporta/importa presets em .json.
+- O afinador ouve a cópia do violão que vem da GP-180 (método YIN, precisão de ~1 cent).
+
 **Etapa 4 — o Delay:** os 7 controles na face (Time, Repeats, Mix, Filter, Grit, Mod Speed, Mod Depth), Subdivisão (1/4, 1/8 pontuada, 1/8, tercinas, 1/16, 1/2), Modo (simples, duplo, ping-pong), Persist e Freeze. O tempo segue o tap da GP-180 pelo clock MIDI do USB (na GP-180, ligue **Clock Out (USB)**); sem clock, vale o knob Time e o botão Tap da tela. A 1ª repetição já desconta os cerca de 50 ms do caminho USB, então cai no tempo certo na mesa. No "Avançado", o knob Tempo escolhe entre seguir a GP-180 ou só o knob.
 
 **Etapa 3 — os outros reverbs:** Hall, Plate, Room, Shimmer, Cloud, Swell e IR Reverb, cada um numa aba (o LED da aba mostra se está ligado). Todos com os 5 knobs fixos, os 2 próprios e o "Avançado"; todos com Persist, e todos menos o IR Reverb com Freeze. O IR Reverb usa um IR embutido ou um WAV importado pelo botão "Importar WAV…" (guardado na pasta do app). O painel da esquerda mostra a carga do processador: acima de ~80%, risco de estalos.
@@ -24,12 +30,14 @@ Antes de compilar, o workflow roda os testes do som (`tests/dsp/*_test.cpp`) e o
 
 ## Como o código está organizado
 
-- `app/src/main/cpp/core/`: motor portátil em C++ puro, sem Android. `Pedal.h` é a interface comum dos pedais; `Board.h` é a cadeia (liga/desliga e Persist iguais para todos, fila de knobs sem travas, troca de cadeia sem estalo); `Registry.h` é a lista de pedais do "+".
+- `app/src/main/cpp/core/`: motor portátil em C++ puro, sem Android. `Pedal.h` é a interface comum dos pedais; `Board.h` é a cadeia (liga/desliga e Persist iguais para todos, fila de knobs sem travas, troca de cadeia sem estalo e sem cortar a cauda dos pedais que continuam); `Registry.h` é a lista de pedais do "+".
 - `app/src/main/cpp/pedals/` e `dsp/`: os pedais e os algoritmos. Hall, Plate, Room, Cloud, Shimmer e Swell são a mesma rede de atraso (`dsp/Fdn.h`) com configurações próprias; o IR Reverb é convolução particionada (`dsp/Convolver.h`), com o trabalho espalhado pelos blocos de áudio para não dar picos; o Delay fica em `pedals/DelayPedal.h`.
+- `app/src/main/cpp/dsp/Pitch.h` e `app/src/main/java/br/bojo/app/tuner/`: o afinador (detecção da nota e nome/cents).
+- `app/src/main/java/br/bojo/app/Pedalboard.kt`: a tela da etapa 5 (rack, pedalboard, cadeia, barra e janelas).
 - `app/src/main/java/br/bojo/app/tempo/` e `MidiClock.kt`: o tempo vindo do clock MIDI da GP-180 e o tap da tela.
 - `app/src/main/cpp/AudioEngine.*`: só a entrada e a saída de áudio (Oboe).
 - `app/src/main/java/br/bojo/app/pedals/`: a descrição de cada pedal para a tela (nome, cor, knobs, curvas). As chaves dos knobs são as mesmas do C++.
-- `app/src/main/java/br/bojo/app/preset/`: presets em JSON com número de versão. Guardam o valor real dos knobs (4,0 s, 80 ms) pela chave; knob que falta usa o padrão, e o que a versão não conhece é mantido.
+- `app/src/main/java/br/bojo/app/preset/`: presets em JSON com número de versão (versão 2: cenas e patch da GP-180), um arquivo por preset (`PresetLibrary`). Guardam o valor real dos knobs (4,0 s, 80 ms) pela chave; knob que falta usa o padrão, e o que a versão não conhece é mantido.
 - `app/src/main/java/br/bojo/app/state/`: o estado único do pedalboard (`BojoStore`), usado pela tela e, na etapa 8, pelo editor no PC.
 
 Pedal novo: o algoritmo em `pedals/`, uma linha em `Registry.h` e uma entrada em `PedalCatalog`.

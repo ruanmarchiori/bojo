@@ -15,7 +15,7 @@ private val ptBR: Locale = Locale.forLanguageTag("pt-BR")
 
 /** Como o valor aparece na tela. CHOICE: o valor é a posição numa lista de opções (0, 1, 2...). */
 enum class Unidade {
-    SECONDS, MS, PERCENT, HZ, CHOICE;
+    SECONDS, MS, PERCENT, HZ, DB, CHOICE;
 
     fun format(v: Float): String = when (this) {
         SECONDS -> if (v < 10f) String.format(ptBR, "%.1f s", v) else "${v.roundToInt()} s"
@@ -26,6 +26,7 @@ enum class Unidade {
             v < 1000f -> "${v.roundToInt()} Hz"
             else -> String.format(ptBR, "%.1f kHz", v / 1000f)
         }
+        DB -> String.format(ptBR, "%+.0f dB", v)
         CHOICE -> v.roundToInt().toString()
     }
 }

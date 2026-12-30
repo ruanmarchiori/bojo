@@ -11,29 +11,6 @@ import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
 
-/** Motor falso: anota o que recebeu. Índices dos knobs iguais aos do C++ (HallPedal.h). */
-private class FakeEngine(var running: Boolean = true) : EngineLink {
-    val hallKeys = listOf("decay", "predelay", "mix", "tone", "mod", "size", "lowend", "mid")
-    val log = mutableListOf<String>()
-    override val isRunning get() = running
-    override fun paramIndex(type: String, key: String) = if (type == "hall") hallKeys.indexOf(key) else -1
-    private var n = 0
-    override fun chainBegin() { log += "begin"; n = 0 }
-    override fun chainAdd(type: String): Int {
-        log += "add $type"
-        return if (type == "hall" || type == "ir") n++ else -1
-    }
-    override fun chainParam(slot: Int, param: Int, value: Float) { log += "cp $slot $param $value" }
-    override fun chainFlags(slot: Int, on: Boolean, persist: Boolean, freeze: Boolean) {
-        log += "flags $slot $on $persist $freeze"
-    }
-    override fun chainCommit(): Boolean { log += "commit"; return running }
-    override fun setParam(slot: Int, param: Int, value: Float): Boolean { log += "set $slot $param $value"; return true }
-    override fun setFlag(slot: Int, flag: Int, value: Boolean): Boolean { log += "flag $slot $flag $value"; return true }
-    var fileOk = true
-    override fun chainFile(slot: Int, key: String, path: String): Boolean { log += "file $slot $key $path"; return fileOk }
-}
-
 class BojoStoreTest {
     private fun twoHalls() = Preset(
         pedals = listOf(
@@ -96,7 +73,7 @@ class BojoStoreTest {
         val s = BojoStore(FakeEngine(), twoHalls())
         s.toggleFreeze("a")
         assertFalse(s.json().contains("frozen"))
-        assertEquals(twoHalls(), PresetCodec.decode(s.json()))
+        assertEquals(twoHalls().pedals, PresetCodec.decode(s.json())!!.pedals)
     }
 
     @Test
@@ -172,16 +149,12 @@ class BojoStoreTest {
     }
 
     @Test
-    fun `abrir um preset antigo acrescenta os pedais novos desligados, sem mexer nos antigos`() {
+    fun `abrir um preset antigo mantem os pedais e nao inventa pedais novos`() {
         val e = FakeEngine()
         val s = BojoStore(e, twoHalls())
         s.load(twoHalls())
-        val types = s.preset.pedals.map { it.type }
-        assertEquals(listOf("hall", "hall"), types.take(2))
+        assertEquals(listOf("a", "b"), s.preset.pedals.map { it.id })
         assertEquals(8f, s.preset.pedal("a")!!.knobs["decay"])
-        for (t in listOf("plate", "room", "shimmer", "cloud", "swell", "ir")) assertTrue(t in types)
-        assertTrue(s.preset.pedals.drop(2).none { it.on })
-        assertEquals(s.preset.pedals.size, s.preset.pedals.map { it.id }.toSet().size)
     }
 
     @Test

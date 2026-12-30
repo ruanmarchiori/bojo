@@ -79,12 +79,13 @@ class PresetTest {
     }
 
     @Test
-    fun `preset padrao tem o Hall ligado e os outros pedais desligados`() {
+    fun `preset padrao tem o Hall ligado e o Delay desligado, na cena A`() {
         val p = PresetCodec.default()
-        assertEquals(PedalCatalog.all.map { it.type }, p.pedals.map { it.type })
+        assertEquals(listOf("hall", "delay"), p.pedals.map { it.type })
         assertEquals(4f, p.pedals[0].value(hall.knob("decay")!!), 1e-6f)
         assertTrue(p.pedals[0].on)
-        assertTrue(p.pedals.drop(1).none { it.on })
+        assertTrue(!p.pedals[1].on)
+        assertEquals(0, p.scene)
     }
 
     @Test

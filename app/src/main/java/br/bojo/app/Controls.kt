@@ -44,13 +44,13 @@ val Gelo = Color(0xFF8FD3F0)
  * perto do centro, arrastar para cima aumenta. Toque duplo volta ao padrão. `value` e `onChange` usam a unidade real.
  */
 @Composable
-fun Knob(spec: KnobSpec, value: Float, onChange: (Float) -> Unit, size: Dp, accent: Color) {
+fun Knob(spec: KnobSpec, value: Float, onChange: (Float) -> Unit, size: Dp, accent: Color, compact: Boolean = false) {
     val pos = spec.posOf(value)
     val current by rememberUpdatedState(pos)
     val change by rememberUpdatedState(onChange)
     Column(horizontalAlignment = Alignment.CenterHorizontally) {
-        Text(spec.label.uppercase(), color = TextoClaro, fontSize = 13.sp, fontWeight = FontWeight.SemiBold)
-        Spacer(Modifier.height(6.dp))
+        Text(spec.label.uppercase(), color = TextoClaro, fontSize = if (compact) 10.sp else 13.sp, fontWeight = FontWeight.SemiBold)
+        Spacer(Modifier.height(if (compact) 2.dp else 6.dp))
         Canvas(
             Modifier.size(size)
                 .pointerInput(spec) {
@@ -90,8 +90,8 @@ fun Knob(spec: KnobSpec, value: Float, onChange: (Float) -> Unit, size: Dp, acce
             val p2 = Offset(c.x + (body * 0.88f) * cos(a).toFloat(), c.y + (body * 0.88f) * sin(a).toFloat())
             drawLine(TextoClaro, p1, p2, strokeWidth = r * 0.07f, cap = StrokeCap.Round)
         }
-        Spacer(Modifier.height(4.dp))
-        Text(spec.format(value), color = accent, fontSize = 15.sp, fontWeight = FontWeight.Medium)
+        Spacer(Modifier.height(if (compact) 1.dp else 4.dp))
+        Text(spec.format(value), color = accent, fontSize = if (compact) 11.sp else 15.sp, fontWeight = FontWeight.Medium)
     }
 }
 
