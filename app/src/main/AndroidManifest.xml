@@ -6,7 +6,13 @@
     <uses-permission android:name="android.permission.MODIFY_AUDIO_SETTINGS" />
     <uses-feature android:name="android.hardware.usb.host" android:required="false" />
 
+    <!-- Prioridade de áudio no show: serviço em primeiro plano enquanto o áudio está aberto. -->
+    <uses-permission android:name="android.permission.FOREGROUND_SERVICE" />
+    <uses-permission android:name="android.permission.FOREGROUND_SERVICE_MICROPHONE" />
+    <uses-permission android:name="android.permission.POST_NOTIFICATIONS" />
+
     <application
+        android:name=".BojoApp"
         android:allowBackup="false"
         android:icon="@drawable/ic_bojo"
         android:label="Bojo"
@@ -21,5 +27,9 @@
                 <category android:name="android.intent.category.LAUNCHER" />
             </intent-filter>
         </activity>
+        <service
+            android:name=".AudioService"
+            android:exported="false"
+            android:foregroundServiceType="microphone" />
     </application>
 </manifest>

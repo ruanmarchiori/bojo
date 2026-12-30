@@ -11,4 +11,6 @@ add_library(bojo SHARED
     AudioEngine.cpp
 )
 
+# Includes a partir desta pasta: "core/Board.h", "pedals/HallPedal.h", "dsp/Hall.h".
+target_include_directories(bojo PRIVATE ${CMAKE_CURRENT_SOURCE_DIR})
 target_link_libraries(bojo oboe::oboe log)

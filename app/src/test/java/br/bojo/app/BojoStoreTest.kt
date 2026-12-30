@@ -1,0 +1,132 @@
+package br.bojo.app
+
+import br.bojo.app.preset.PedalState
+import br.bojo.app.preset.Preset
+import br.bojo.app.preset.PresetCodec
+import br.bojo.app.state.BojoStore
+import br.bojo.app.state.EngineLink
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertTrue
+import org.junit.Test
+
+/** Motor falso: anota o que recebeu. Índices dos knobs iguais aos do C++ (HallPedal.h). */
+private class FakeEngine(var running: Boolean = true) : EngineLink {
+    val hallKeys = listOf("decay", "predelay", "mix", "tone", "mod", "size", "lowend", "mid")
+    val log = mutableListOf<String>()
+    override val isRunning get() = running
+    override fun paramIndex(type: String, key: String) = if (type == "hall") hallKeys.indexOf(key) else -1
+    private var n = 0
+    override fun chainBegin() { log += "begin"; n = 0 }
+    override fun chainAdd(type: String): Int {
+        log += "add $type"
+        return if (type == "hall") n++ else -1
+    }
+    override fun chainParam(slot: Int, param: Int, value: Float) { log += "cp $slot $param $value" }
+    override fun chainFlags(slot: Int, on: Boolean, persist: Boolean, freeze: Boolean) {
+        log += "flags $slot $on $persist $freeze"
+    }
+    override fun chainCommit(): Boolean { log += "commit"; return running }
+    override fun setParam(slot: Int, param: Int, value: Float): Boolean { log += "set $slot $param $value"; return true }
+    override fun setFlag(slot: Int, flag: Int, value: Boolean): Boolean { log += "flag $slot $flag $value"; return true }
+}
+
+class BojoStoreTest {
+    private fun twoHalls() = Preset(
+        pedals = listOf(
+            PedalState("a", "hall", knobs = mapOf("decay" to 8f)),
+            PedalState("b", "hall", on = false),
+        ),
+    )
+
+    @Test
+    fun `montar a cadeia manda todos os knobs e chaves de cada pedal`() {
+        val e = FakeEngine()
+        val s = BojoStore(e, twoHalls())
+        assertTrue(s.pushChain())
+        assertEquals("begin", e.log.first())
+        assertEquals("commit", e.log.last())
+        assertTrue(e.log.contains("cp 0 0 8.0"))      // decay salvo do pedal a
+        assertTrue(e.log.contains("cp 1 0 4.0"))      // decay padrão do pedal b
+        assertTrue(e.log.contains("flags 1 false true false"))
+        assertEquals(2 * 8, e.log.count { it.startsWith("cp ") })
+    }
+
+    @Test
+    fun `girar um knob muda o estado, vai para o motor e pede para salvar`() {
+        val e = FakeEngine()
+        val s = BojoStore(e, twoHalls())
+        s.pushChain()
+        var saves = 0
+        s.onChanged = { saves++ }
+        s.setKnob("b", "mix", 0.25f)
+        assertEquals(0.25f, s.state.value.preset.pedal("b")!!.knobs["mix"]!!, 1e-6f)
+        assertEquals("set 1 2 0.25", e.log.last())
+        assertEquals(1, saves)
+    }
+
+    @Test
+    fun `knob fora da faixa e limitado antes de ir para o motor`() {
+        val e = FakeEngine()
+        val s = BojoStore(e, twoHalls())
+        s.pushChain()
+        s.setKnob("a", "decay", 99f)
+        assertEquals("set 0 0 20.0", e.log.last())
+    }
+
+    @Test
+    fun `liga, Persist e Freeze vao para o pedal certo`() {
+        val e = FakeEngine()
+        val s = BojoStore(e, twoHalls())
+        s.pushChain()
+        s.toggleOn("b")
+        assertEquals("flag 1 ${EngineLink.FLAG_ON} true", e.log.last())
+        s.togglePersist("a")
+        assertEquals("flag 0 ${EngineLink.FLAG_PERSIST} false", e.log.last())
+        s.toggleFreeze("a")
+        assertEquals("flag 0 ${EngineLink.FLAG_FREEZE} true", e.log.last())
+        assertTrue("a" in s.state.value.frozen)
+    }
+
+    @Test
+    fun `Freeze nao e salvo no preset`() {
+        val s = BojoStore(FakeEngine(), twoHalls())
+        s.toggleFreeze("a")
+        assertFalse(s.json().contains("frozen"))
+        assertEquals(twoHalls(), PresetCodec.decode(s.json()))
+    }
+
+    @Test
+    fun `pedal de tipo desconhecido fica no preset mas nao entra no som`() {
+        val e = FakeEngine()
+        val p = Preset(pedals = listOf(PedalState("x", "pedal-do-futuro"), PedalState("h", "hall")))
+        val s = BojoStore(e, p)
+        s.pushChain()
+        assertFalse(e.log.contains("add pedal-do-futuro"))
+        s.setKnob("h", "mix", 0.1f)
+        assertEquals("set 0 2 0.1", e.log.last())
+        s.setKnob("x", "zap", 1f)  // sem descrição: ignorado
+        assertEquals("set 0 2 0.1", e.log.last())
+        assertEquals(2, PresetCodec.decode(s.json())!!.pedals.size)
+    }
+
+    @Test
+    fun `mudancas antes do audio abrir valem quando a cadeia e montada`() {
+        val e = FakeEngine(running = false)
+        val s = BojoStore(e, twoHalls())
+        assertFalse(s.pushChain())
+        s.setKnob("a", "tone", 0.9f)
+        e.running = true
+        e.log.clear()
+        assertTrue(s.pushChain())
+        assertTrue(e.log.contains("cp 0 3 0.9"))
+    }
+
+    @Test
+    fun `chaves de knob que o motor nao conhece sao apontadas`() {
+        val e = object : EngineLink by FakeEngine() {
+            override fun paramIndex(type: String, key: String) = if (key == "mid") -1 else 0
+        }
+        assertEquals(listOf("hall.mid"), BojoStore(e, twoHalls()).missingKeys())
+    }
+}

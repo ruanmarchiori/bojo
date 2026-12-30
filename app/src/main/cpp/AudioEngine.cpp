@@ -1,5 +1,6 @@
 #include "AudioEngine.h"
 #include <android/log.h>
+#include <algorithm>
 #include <cmath>
 
 #define LOG(...) __android_log_print(ANDROID_LOG_INFO, "Bojo", __VA_ARGS__)
@@ -49,9 +50,12 @@ int AudioEngine::start(int inputDeviceId, int outputDeviceId) {
 
     sampleRate_.store(output_->getSampleRate());
     inChannels_.store(input_->getChannelCount());
-    pedal_.init(static_cast<float>(output_->getSampleRate()));
-    appliedVersion_ = 0;
-    applyParams();
+    // Áudio parado aqui: o Board pode descartar a cadeia antiga. A tela manda a cadeia de novo.
+    board_.reset(static_cast<float>(output_->getSampleRate()));
+    const int cap = output_->getBufferCapacityInFrames() + 1024;
+    mono_.assign(size_t(cap), 0.f);
+    outL_.assign(size_t(cap), 0.f);
+    outR_.assign(size_t(cap), 0.f);
 
     setSharedInputStream(input_);
     setSharedOutputStream(output_);
@@ -67,7 +71,7 @@ int AudioEngine::start(int inputDeviceId, int outputDeviceId) {
     return 0;
 }
 
-void AudioEngine::stop() {
+void AudioEngine::shutdown() {
     std::lock_guard<std::mutex> guard(lock_);
     closeStreams();
 }
@@ -77,27 +81,6 @@ void AudioEngine::closeStreams() {
     if (output_ || input_) FullDuplexStream::stop();
     if (output_) { output_->close(); output_.reset(); }
     if (input_) { input_->close(); input_.reset(); }
-}
-
-// Copia os knobs para o pedal. Roda no começo de cada bloco de áudio, só quando algo mudou.
-void AudioEngine::applyParams() {
-    const unsigned v = paramsVersion_.load();
-    if (v == appliedVersion_) return;
-    appliedVersion_ = v;
-    HallParams p;
-    p.decaySec = params_[Decay].load();
-    p.preDelayMs = params_[PreDelay].load();
-    p.mix = params_[Mix].load();
-    p.tone = params_[Tone].load();
-    p.mod = params_[Mod].load();
-    p.size = params_[Size].load();
-    p.lowEnd = params_[LowEnd].load();
-    p.mid = params_[Mid].load();
-    p.latencyMs = 50.f;  // caminho tablet + GP-180: descontado do pre-delay
-    pedal_.setParams(p);
-    pedal_.setPersist(params_[Persist].load() > 0.5f);
-    pedal_.setOn(params_[On].load() > 0.5f);
-    pedal_.setFreeze(params_[Freeze].load() > 0.5f);
 }
 
 double AudioEngine::outputLatencyMs() {
@@ -113,31 +96,37 @@ oboe::DataCallbackResult AudioEngine::onBothStreamsReady(const void *inputData, 
     float *out = static_cast<float *>(outputData);
     const int inCh = getInputStream()->getChannelCount();
     const int outCh = getOutputStream()->getChannelCount();
-    applyParams();
     float inPeak = 0.f, outPeak = 0.f;
 
-    for (int i = 0; i < numOutputFrames; ++i) {
+    // Bloco maior que o previsto: processa em pedaços do tamanho dos buffers.
+    const int cap = static_cast<int>(mono_.size());
+    for (int off = 0; off < numOutputFrames; off += cap) {
+        const int n = std::min(cap, numOutputFrames - off);
         // Mono do violão: média dos canais de entrada (quadro ausente vira silêncio).
-        float x = 0.f;
-        if (i < numInputFrames) {
-            for (int c = 0; c < inCh; ++c) x += in[i * inCh + c];
-            x /= static_cast<float>(inCh);
+        for (int i = 0; i < n; ++i) {
+            const int f = off + i;
+            float x = 0.f;
+            if (f < numInputFrames) {
+                for (int c = 0; c < inCh; ++c) x += in[f * inCh + c];
+                x /= static_cast<float>(inCh);
+            }
+            mono_[size_t(i)] = x;
+            inPeak = std::fmax(inPeak, std::fabs(x));
         }
-        inPeak = std::fmax(inPeak, std::fabs(x));
-
-        float l, r;
-        pedal_.process(x, l, r);
-        // Proteção: nunca manda pico acima de 0 dBFS para a GP-180.
-        l = std::fmax(-1.f, std::fmin(1.f, l));
-        r = std::fmax(-1.f, std::fmin(1.f, r));
-        outPeak = std::fmax(outPeak, std::fmax(std::fabs(l), std::fabs(r)));
-
-        if (outCh >= 2) {
-            out[i * outCh] = l;
-            out[i * outCh + 1] = r;
-            for (int c = 2; c < outCh; ++c) out[i * outCh + c] = 0.f;
-        } else {
-            out[i] = 0.5f * (l + r);
+        board_.process(mono_.data(), outL_.data(), outR_.data(), n);
+        for (int i = 0; i < n; ++i) {
+            const int f = off + i;
+            // Proteção: nunca manda pico acima de 0 dBFS para a GP-180.
+            const float l = std::fmax(-1.f, std::fmin(1.f, outL_[size_t(i)]));
+            const float r = std::fmax(-1.f, std::fmin(1.f, outR_[size_t(i)]));
+            outPeak = std::fmax(outPeak, std::fmax(std::fabs(l), std::fabs(r)));
+            if (outCh >= 2) {
+                out[f * outCh] = l;
+                out[f * outCh + 1] = r;
+                for (int c = 2; c < outCh; ++c) out[f * outCh + c] = 0.f;
+            } else {
+                out[f] = 0.5f * (l + r);
+            }
         }
     }
 

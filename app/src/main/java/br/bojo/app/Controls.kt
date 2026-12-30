@@ -25,6 +25,7 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import br.bojo.app.pedals.KnobSpec
 import kotlin.math.cos
 import kotlin.math.sin
 
@@ -39,10 +40,11 @@ val Gelo = Color(0xFF8FD3F0)
 
 /**
  * Knob desenhado: arraste o dedo para cima ou para baixo para girar; toque duplo volta ao padrão.
- * Uma volta inteira (0 a 100%) pede cerca de 2,5 vezes a altura do knob.
+ * Uma volta inteira pede cerca de 2,5 vezes a altura do knob. `value` e `onChange` usam a unidade real.
  */
 @Composable
-fun Knob(spec: KnobSpec, pos: Float, onChange: (Float) -> Unit, size: Dp, accent: Color) {
+fun Knob(spec: KnobSpec, value: Float, onChange: (Float) -> Unit, size: Dp, accent: Color) {
+    val pos = spec.posOf(value)
     val current by rememberUpdatedState(pos)
     val change by rememberUpdatedState(onChange)
     Column(horizontalAlignment = Alignment.CenterHorizontally) {
@@ -53,7 +55,7 @@ fun Knob(spec: KnobSpec, pos: Float, onChange: (Float) -> Unit, size: Dp, accent
                 .pointerInput(spec.key) {
                     detectVerticalDragGestures { c, dy ->
                         c.consume()
-                        change((current - dy / (this.size.height * 2.5f)).coerceIn(0f, 1f))
+                        change(spec.valueAt((current - dy / (this.size.height * 2.5f)).coerceIn(0f, 1f)))
                     }
                 }
                 .pointerInput(spec.key) { detectTapGestures(onDoubleTap = { change(spec.default) }) },
@@ -81,7 +83,7 @@ fun Knob(spec: KnobSpec, pos: Float, onChange: (Float) -> Unit, size: Dp, accent
             drawLine(TextoClaro, p1, p2, strokeWidth = r * 0.07f, cap = StrokeCap.Round)
         }
         Spacer(Modifier.height(4.dp))
-        Text(spec.format(pos), color = accent, fontSize = 15.sp, fontWeight = FontWeight.Medium)
+        Text(spec.format(value), color = accent, fontSize = 15.sp, fontWeight = FontWeight.Medium)
     }
 }
 

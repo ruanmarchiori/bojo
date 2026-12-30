@@ -3,26 +3,25 @@
 #include <memory>
 #include <mutex>
 #include <oboe/Oboe.h>
-#include "dsp/Hall.h"
+#include <vector>
+#include "core/Board.h"
 
 namespace bojo {
 
-// Recebe a cópia do violão pela GP-180 (USB) e devolve só o efeito (Hall).
+// Só entrada e saída de áudio (Oboe). Os pedais ficam no Board, em C++ puro.
+// Recebe a cópia do violão pela GP-180 (USB) e devolve só o efeito.
 // O som seco nunca passa por aqui: se o app parar, o violão continua na mesa.
-class AudioEngine : public oboe::FullDuplexStream {
+// FullDuplexStream junta entrada e saída; AudioStreamErrorCallback avisa quando o fluxo cai (cabo solto).
+class AudioEngine : public oboe::FullDuplexStream, public oboe::AudioStreamErrorCallback {
 public:
     // Abre entrada e saída nos dispositivos indicados (0 = padrão do sistema).
     // Devolve 0 se deu certo ou o código de erro do Oboe.
     int start(int inputDeviceId, int outputDeviceId);
-    void stop();
+    // Fecha tudo. (O nome não é stop() porque o FullDuplexStream já tem um stop() próprio.)
+    void shutdown();
 
-    // Knobs e chaves do pedal. Os ids batem com Param.kt.
-    enum Param { Decay, PreDelay, Mix, Tone, Mod, Size, LowEnd, Mid, Persist, On, Freeze, Count };
-    void setParam(int id, float v) {
-        if (id < 0 || id >= Count) return;
-        params_[id].store(v);
-        paramsVersion_.fetch_add(1);
-    }
+    // Cadeia de pedais: a tela publica cadeias e manda knobs por aqui.
+    Board &board() { return board_; }
     bool isRunning() const { return running_.load(); }
     // Picos recentes (0..1) para os medidores da tela.
     float inputLevel() { return inPeak_.exchange(0.f); }
@@ -38,15 +37,12 @@ public:
 
 private:
     void closeStreams();
-    void applyParams();
 
     std::mutex lock_;
     std::shared_ptr<oboe::AudioStream> input_;
     std::shared_ptr<oboe::AudioStream> output_;
-    HallPedal pedal_;
-    std::atomic<float> params_[Count] = {4.f, 60.f, 0.5f, 0.5f, 0.3f, 0.6f, 0.5f, 0.5f, 1.f, 1.f, 0.f};
-    std::atomic<unsigned> paramsVersion_{1};
-    unsigned appliedVersion_ = 0;
+    Board board_;
+    std::vector<float> mono_, outL_, outR_;
     std::atomic<bool> running_{false};
     std::atomic<float> inPeak_{0.f};
     std::atomic<float> outPeak_{0.f};

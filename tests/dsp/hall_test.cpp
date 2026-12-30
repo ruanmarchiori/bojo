@@ -7,7 +7,9 @@
 #include <functional>
 #include <vector>
 
+#include "core/Board.h"
 #include "dsp/Hall.h"
+#include "pedals/HallPedal.h"
 
 using namespace bojo;
 
@@ -76,6 +78,17 @@ static Hall makeHall(const HallParams &p) {
     h.setParams(p);
     return h;
 }
+
+/** Hall dentro do invólucro comum (liga/desliga e Persist), uma amostra por vez. */
+struct Pedalzinho {
+    PedalSlot s{std::make_unique<HallPedal>()};
+    Pedalzinho() {
+        s.pedal().setParam(HallPedal::Mix, 1.f);
+        s.pedal().setParam(HallPedal::Mod, 0.f);
+        s.init(FS, 50.f);
+    }
+    void process(float in, float &l, float &r) { s.process(&in, &in, &l, &r, 1); }
+};
 
 static auto impulse = [](int i) { return i == 0 ? 1.f : 0.f; };
 static auto silence = [](int) { return 0.f; };
@@ -214,15 +227,12 @@ int main() {
     });
 
     run("Persist ligado: a cauda continua depois de desligar", [] {
-        HallPedal ped;
-        ped.init(FS);
-        HallParams p = base();
-        ped.setParams(p);
-        ped.setPersist(true);
+        Pedalzinho ped;
+        ped.s.setPersist(true);
         const int off = int(0.5 * FS);
         std::vector<float> l(size_t(1.5 * FS)), r(l.size());
         for (int i = 0; i < int(l.size()); ++i) {
-            if (i == off) ped.setOn(false);
+            if (i == off) ped.s.setOn(false);
             ped.process(i < off ? noise() * 0.5f : noise() * 0.5f, l[size_t(i)], r[size_t(i)]);
         }
         Out o{l, r};
@@ -231,14 +241,12 @@ int main() {
     });
 
     run("Persist desligado: some em até 50 ms e não volta", [] {
-        HallPedal ped;
-        ped.init(FS);
-        ped.setParams(base());
-        ped.setPersist(false);
+        Pedalzinho ped;
+        ped.s.setPersist(false);
         const int off = int(0.5 * FS);
         int lastSound = -1;
         for (int i = 0; i < int(1.5 * FS); ++i) {
-            if (i == off) ped.setOn(false);
+            if (i == off) ped.s.setOn(false);
             float l, r;
             ped.process(noise() * 0.5f, l, r);
             if (l != 0.f || r != 0.f) lastSound = i;
@@ -248,15 +256,13 @@ int main() {
     });
 
     run("Religar sem Persist começa limpo (sem resto da cauda antiga)", [] {
-        HallPedal ped;
-        ped.init(FS);
-        ped.setParams(base());
-        ped.setPersist(false);
+        Pedalzinho ped;
+        ped.s.setPersist(false);
         float l, r;
         for (int i = 0; i < int(0.5 * FS); ++i) ped.process(noise(), l, r);
-        ped.setOn(false);
+        ped.s.setOn(false);
         for (int i = 0; i < int(0.2 * FS); ++i) ped.process(0.f, l, r);
-        ped.setOn(true);
+        ped.s.setOn(true);
         int heard = -1;
         for (int i = 0; i < int(0.5 * FS); ++i) {
             ped.process(0.f, l, r);

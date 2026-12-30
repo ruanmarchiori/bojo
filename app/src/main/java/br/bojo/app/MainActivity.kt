@@ -5,9 +5,11 @@ import android.content.pm.PackageManager
 import android.media.AudioDeviceCallback
 import android.media.AudioDeviceInfo
 import android.media.AudioManager
+import android.os.Build
 import android.os.Bundle
 import android.os.Handler
 import android.os.Looper
+import android.os.PowerManager
 import android.view.WindowManager
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
@@ -31,50 +33,23 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.core.content.ContextCompat
+import br.bojo.app.pedals.PedalCatalog
+import br.bojo.app.state.BojoStore
 import kotlinx.coroutines.delay
 import kotlin.math.log10
 import kotlin.math.max
 
-/** Estado do pedal Hall na tela. Cada mudança vai para o motor e fica salva no aparelho. */
-class HallState(private val store: HallStore) {
-    val knobs = mutableStateMapOf<String, Float>().apply { HallSpec.all.forEach { put(it.key, store.knob(it)) } }
-    var on by mutableStateOf(store.on)
-        private set
-    var persist by mutableStateOf(store.persist)
-        private set
-    var freeze by mutableStateOf(false)  // nunca começa congelado
-        private set
-
-    fun pos(spec: KnobSpec) = knobs[spec.key] ?: spec.default
-
-    fun setKnob(spec: KnobSpec, p: Float) {
-        knobs[spec.key] = p
-        store.setKnob(spec, p)
-        AudioEngine.setParam(spec.param, spec.value(p))
-    }
-
-    fun toggleOn() { on = !on; store.on = on; AudioEngine.setParam(Param.ON, if (on) 1f else 0f) }
-    fun togglePersist() { persist = !persist; store.persist = persist; AudioEngine.setParam(Param.PERSIST, if (persist) 1f else 0f) }
-    fun toggleFreeze() { freeze = !freeze; AudioEngine.setParam(Param.FREEZE, if (freeze) 1f else 0f) }
-
-    /** Manda tudo para o motor (ao abrir o app). */
-    fun pushAll() {
-        HallSpec.all.forEach { AudioEngine.setParam(it.param, it.value(pos(it))) }
-        AudioEngine.setParam(Param.ON, if (on) 1f else 0f)
-        AudioEngine.setParam(Param.PERSIST, if (persist) 1f else 0f)
-        AudioEngine.setParam(Param.FREEZE, if (freeze) 1f else 0f)
-    }
-}
-
 class MainActivity : ComponentActivity() {
     private lateinit var audioManager: AudioManager
-    private lateinit var hall: HallState
+    private val app get() = application as BojoApp
     private val device = mutableStateOf<UsbAudio?>(null)
     private val running = mutableStateOf(false)
     private val error = mutableStateOf<String?>(null)
     private val hasMic = mutableStateOf(false)
 
-    private val askMic = registerForActivityResult(ActivityResultContracts.RequestPermission()) { ok ->
+    // Microfone (para ouvir a GP-180) e, no Android 13+, a notificação de "Bojo ativo".
+    private val askPermissions = registerForActivityResult(ActivityResultContracts.RequestMultiplePermissions()) { r ->
+        val ok = r[Manifest.permission.RECORD_AUDIO] == true
         hasMic.value = ok
         if (ok) startAudio()
     }
@@ -90,18 +65,26 @@ class MainActivity : ComponentActivity() {
         // Tela sempre acesa durante o uso: evita o Android cortar o áudio para economizar energia.
         window.addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
         audioManager = getSystemService(AUDIO_SERVICE) as AudioManager
-        hall = HallState(HallStore(this))
-        hall.pushAll()
+        // Prioridade de desempenho contínuo, quando o aparelho oferece (evita queda de clock no meio do show).
+        val pm = getSystemService(POWER_SERVICE) as PowerManager
+        if (pm.isSustainedPerformanceModeSupported) window.setSustainedPerformanceMode(true)
         hasMic.value = ContextCompat.checkSelfPermission(this, Manifest.permission.RECORD_AUDIO) ==
             PackageManager.PERMISSION_GRANTED
         audioManager.registerAudioDeviceCallback(deviceCallback, Handler(Looper.getMainLooper()))
         refreshDevice()
-        if (!hasMic.value) askMic.launch(Manifest.permission.RECORD_AUDIO)
+        val wanted = buildList {
+            if (!hasMic.value) add(Manifest.permission.RECORD_AUDIO)
+            if (Build.VERSION.SDK_INT >= 33 && ContextCompat.checkSelfPermission(
+                    this@MainActivity, Manifest.permission.POST_NOTIFICATIONS,
+                ) != PackageManager.PERMISSION_GRANTED
+            ) add(Manifest.permission.POST_NOTIFICATIONS)
+        }
+        if (wanted.isNotEmpty()) askPermissions.launch(wanted.toTypedArray())
 
         setContent {
             MaterialTheme(colorScheme = darkColorScheme(primary = Ambar, background = Madeira, surface = Painel)) {
                 Tela(
-                    hall = hall,
+                    store = app.store,
                     device = device.value,
                     running = running.value,
                     hasMic = hasMic.value,
@@ -112,10 +95,21 @@ class MainActivity : ComponentActivity() {
         }
     }
 
+    override fun onStop() {
+        app.save()
+        super.onStop()
+    }
+
     override fun onDestroy() {
         audioManager.unregisterAudioDeviceCallback(deviceCallback)
-        AudioEngine.stop()
+        stopAudio()
         super.onDestroy()
+    }
+
+    private fun stopAudio() {
+        AudioEngine.stop()
+        AudioService.stop(this)
+        running.value = false
     }
 
     private fun refreshDevice() {
@@ -124,8 +118,7 @@ class MainActivity : ComponentActivity() {
         device.value = found
         if (!changed) return
         if (found == null) {
-            AudioEngine.stop()
-            running.value = false
+            stopAudio()
             error.value = null
         } else {
             startAudio()
@@ -136,6 +129,11 @@ class MainActivity : ComponentActivity() {
         val d = device.value ?: return
         if (!hasMic.value) return
         val code = AudioEngine.start(d.inputId, d.outputId)
+        if (code == 0) {
+            // O áudio abriu do zero: monta a cadeia de pedais com o estado atual.
+            app.store.pushChain()
+            AudioService.start(this)
+        }
         running.value = code == 0
         error.value = if (code == 0) null else "Não foi possível abrir o áudio da ${d.name} (código $code)."
     }
@@ -153,7 +151,7 @@ class MainActivity : ComponentActivity() {
 
 @Composable
 private fun Tela(
-    hall: HallState,
+    store: BojoStore,
     device: UsbAudio?,
     running: Boolean,
     hasMic: Boolean,
@@ -163,6 +161,7 @@ private fun Tela(
     var inLevel by remember { mutableFloatStateOf(0f) }
     var outLevel by remember { mutableFloatStateOf(0f) }
     var info by remember { mutableStateOf("") }
+    val board by store.state.collectAsState()
 
     LaunchedEffect(Unit) {
         while (true) {
@@ -186,7 +185,7 @@ private fun Tela(
         Row(verticalAlignment = Alignment.CenterVertically) {
             Text("Bojo", color = Ambar, fontSize = 32.sp, fontWeight = FontWeight.Bold)
             Spacer(Modifier.width(16.dp))
-            Text("etapa 2 · Hall", color = TextoSuave, fontSize = 16.sp)
+            Text("etapa 2 · ${board.preset.name}", color = TextoSuave, fontSize = 16.sp)
             Spacer(Modifier.weight(1f))
             Estado(device, running)
         }
@@ -214,86 +213,22 @@ private fun Tela(
                 Text(aviso, color = if (alerta) Vermelho else TextoSuave, fontSize = 13.sp)
             }
 
-            PedalHall(hall, Modifier.weight(1f).fillMaxHeight())
-        }
-    }
-}
-
-private val CorpoHall = Color(0xFF26404D)
-private val CorpoHallEscuro = Color(0xFF182A33)
-
-@Composable
-private fun PedalHall(hall: HallState, modifier: Modifier) {
-    var avancado by remember { mutableStateOf(false) }
-    Column(
-        modifier.clip(RoundedCornerShape(22.dp))
-            .background(Brush.verticalGradient(listOf(CorpoHall, CorpoHallEscuro)))
-            .border(2.dp, Color(0xFF0F1A20), RoundedCornerShape(22.dp))
-            .verticalScroll(rememberScrollState())
-            .padding(horizontal = 24.dp, vertical = 18.dp),
-        verticalArrangement = Arrangement.spacedBy(14.dp),
-    ) {
-        Row(verticalAlignment = Alignment.CenterVertically) {
-            Text("HALL", color = TextoClaro, fontSize = 26.sp, fontWeight = FontWeight.Bold, letterSpacing = 4.sp)
-            Spacer(Modifier.width(14.dp))
-            Text("salão grande e natural", color = TextoSuave, fontSize = 14.sp)
-            Spacer(Modifier.weight(1f))
-            Led(hall.freeze, Gelo)
-            Text("freeze", color = TextoSuave, fontSize = 12.sp)
-            Spacer(Modifier.width(14.dp))
-            Led(hall.on, Ambar)
-            Text(if (hall.on) "ligado" else "desligado", color = TextoSuave, fontSize = 12.sp)
-        }
-
-        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceEvenly) {
-            HallSpec.fixed.forEach { spec ->
-                Knob(spec, hall.pos(spec), { hall.setKnob(spec, it) }, 92.dp, Ambar)
-            }
-        }
-
-        Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
-            HallSpec.own.forEach { spec ->
-                Knob(spec, hall.pos(spec), { hall.setKnob(spec, it) }, 76.dp, Gelo)
-                Spacer(Modifier.width(22.dp))
-            }
-            Spacer(Modifier.weight(1f))
-            Footswitch(if (hall.freeze) "Freeze ligado" else "Freeze", { hall.toggleFreeze() }, 70.dp)
-            Spacer(Modifier.width(28.dp))
-            Footswitch(if (hall.on) "Desligar" else "Ligar", { hall.toggleOn() }, 84.dp)
-        }
-
-        Text(
-            if (avancado) "Avançado ▴" else "Avançado ▾",
-            color = Ambar, fontSize = 15.sp, fontWeight = FontWeight.SemiBold,
-            modifier = Modifier.clip(RoundedCornerShape(8.dp)).clickable { avancado = !avancado }.padding(6.dp),
-        )
-        AnimatedVisibility(avancado) {
-            Row(
-                Modifier.fillMaxWidth().clip(RoundedCornerShape(14.dp)).background(Color(0x33000000)).padding(16.dp),
-                verticalAlignment = Alignment.CenterVertically,
-            ) {
-                HallSpec.advanced.forEach { spec ->
-                    Knob(spec, hall.pos(spec), { hall.setKnob(spec, it) }, 72.dp, Gelo)
-                    Spacer(Modifier.width(28.dp))
-                }
-                Column(Modifier.weight(1f)) {
-                    Row(verticalAlignment = Alignment.CenterVertically) {
-                        Switch(
-                            checked = hall.persist,
-                            onCheckedChange = { hall.togglePersist() },
-                            colors = SwitchDefaults.colors(checkedThumbColor = Madeira, checkedTrackColor = Ambar),
-                        )
-                        Spacer(Modifier.width(12.dp))
-                        Text("Persist", color = TextoClaro, fontSize = 16.sp, fontWeight = FontWeight.SemiBold)
-                    }
-                    Text(
-                        if (hall.persist) "Ao desligar, a cauda termina sozinha, sem corte."
-                        else "Ao desligar, o reverb some na hora.",
-                        color = TextoSuave, fontSize = 13.sp,
-                    )
-                    Spacer(Modifier.height(6.dp))
-                    Text("Toque duplo num knob volta ao valor padrão.", color = TextoSuave, fontSize = 12.sp)
-                }
+            // Etapa 2: um pedal na tela. O pedalboard com a cadeia inteira vem na etapa 5.
+            val pedal = board.preset.pedals.firstOrNull { PedalCatalog.byType(it.type) != null }
+            val spec = pedal?.let { PedalCatalog.byType(it.type) }
+            if (pedal != null && spec != null) {
+                PedalView(
+                    spec = spec,
+                    state = pedal,
+                    frozen = pedal.id in board.frozen,
+                    onKnob = { key, v -> store.setKnob(pedal.id, key, v) },
+                    onToggleOn = { store.toggleOn(pedal.id) },
+                    onTogglePersist = { store.togglePersist(pedal.id) },
+                    onToggleFreeze = { store.toggleFreeze(pedal.id) },
+                    modifier = Modifier.weight(1f).fillMaxHeight(),
+                )
+            } else {
+                Spacer(Modifier.weight(1f))
             }
         }
     }

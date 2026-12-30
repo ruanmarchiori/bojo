@@ -19,3 +19,16 @@ Cada push na branch `main` roda o workflow `.github/workflows/apk.yml`, que comp
 **Etapa 2 — o Hall completo:** knobs Decay, Pre-delay, Mix, Tone e Mod; Size e Low End; Mid no "Avançado"; Persist e Freeze. O pre-delay já desconta os cerca de 50 ms do caminho USB. Os ajustes ficam salvos no tablet.
 
 Antes de compilar, o workflow roda os testes do som (`tests/dsp/hall_test.cpp`): se algum falhar, o APK não sai.
+
+## Como o código está organizado
+
+- `app/src/main/cpp/core/`: motor portátil em C++ puro, sem Android. `Pedal.h` é a interface comum dos pedais; `Board.h` é a cadeia (liga/desliga e Persist iguais para todos, fila de knobs sem travas, troca de cadeia sem estalo); `Registry.h` é a lista de pedais do "+".
+- `app/src/main/cpp/pedals/` e `dsp/`: os pedais e os algoritmos (por enquanto, o Hall).
+- `app/src/main/cpp/AudioEngine.*`: só a entrada e a saída de áudio (Oboe).
+- `app/src/main/java/br/bojo/app/pedals/`: a descrição de cada pedal para a tela (nome, cor, knobs, curvas). As chaves dos knobs são as mesmas do C++.
+- `app/src/main/java/br/bojo/app/preset/`: presets em JSON com número de versão. Guardam o valor real dos knobs (4,0 s, 80 ms) pela chave; knob que falta usa o padrão, e o que a versão não conhece é mantido.
+- `app/src/main/java/br/bojo/app/state/`: o estado único do pedalboard (`BojoStore`), usado pela tela e, na etapa 8, pelo editor no PC.
+
+Pedal novo: o algoritmo em `pedals/`, uma linha em `Registry.h` e uma entrada em `PedalCatalog`.
+
+Testes: `tests/dsp/` (C++, som e cadeia) e `app/src/test/` (Kotlin, presets e estado). O workflow roda todos antes de gerar o APK.

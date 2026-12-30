@@ -2,6 +2,7 @@ plugins {
     id("com.android.application")
     id("org.jetbrains.kotlin.android")
     id("org.jetbrains.kotlin.plugin.compose")
+    id("org.jetbrains.kotlin.plugin.serialization")
 }
 
 // Número da versão = número da compilação no GitHub Actions: cada APK novo instala por cima do anterior.
@@ -19,7 +20,11 @@ android {
         versionName = "0.1.$buildNumber"
         ndk { abiFilters += listOf("arm64-v8a", "armeabi-v7a") }
         externalNativeBuild {
-            cmake { cppFlags += listOf("-std=c++17", "-O3") }
+            cmake {
+                cppFlags += listOf("-std=c++17", "-O3")
+                // O Oboe exige a biblioteca C++ compartilhada.
+                arguments += "-DANDROID_STL=c++_shared"
+            }
         }
     }
 
@@ -71,4 +76,8 @@ dependencies {
     implementation("androidx.compose.ui:ui")
     implementation("androidx.compose.foundation:foundation")
     implementation("androidx.compose.material3:material3")
+    implementation("org.jetbrains.kotlinx:kotlinx-serialization-json:1.7.3")
+    implementation("org.jetbrains.kotlinx:kotlinx-coroutines-android:1.9.0")
+
+    testImplementation("junit:junit:4.13.2")
 }

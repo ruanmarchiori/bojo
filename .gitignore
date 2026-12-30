@@ -10,3 +10,6 @@ chave-assinatura/
 *.jks
 *.keystore
 *.p12
+
+# APK compilado no PC para teste (não vai para o GitHub)
+apk-local/

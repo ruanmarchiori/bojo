@@ -214,45 +214,4 @@ private:
     bool freeze_ = false;
 };
 
-/**
- * O pedal Hall com liga/desliga, Persist e Freeze.
- * Persist ligado: ao desligar, a cauda termina sozinha. Desligado: a cauda some em ~30 ms.
- */
-class HallPedal {
-public:
-    void init(float fs) { fs_ = fs; hall_.init(fs); }
-    void setParams(const HallParams &p) { hall_.setParams(p); }
-    void setOn(bool on) { on_ = on; }
-    void setPersist(bool p) { persist_ = p; }
-    void setFreeze(bool f) { hall_.setFreeze(f); }
-    bool on() const { return on_; }
-
-    void process(float in, float &outL, float &outR) {
-        // Rampas curtas evitam estalos ao pisar.
-        const float step = 1.f / (0.03f * fs_);
-        const float inTarget = on_ ? 1.f : 0.f;
-        const float outTarget = (on_ || persist_) ? 1.f : 0.f;
-        inGain_ += std::clamp(inTarget - inGain_, -step, step);
-        outGain_ += std::clamp(outTarget - outGain_, -step, step);
-        if (outGain_ <= 0.f && !on_) {
-            if (!cleared_) { hall_.clear(); cleared_ = true; }
-            outL = outR = 0.f;
-            return;
-        }
-        cleared_ = false;
-        hall_.process(in, inGain_, outL, outR);
-        outL *= outGain_;
-        outR *= outGain_;
-    }
-
-private:
-    Hall hall_;
-    float fs_ = 48000.f;
-    bool on_ = true;
-    bool persist_ = true;
-    bool cleared_ = false;
-    float inGain_ = 1.f;
-    float outGain_ = 1.f;
-};
-
 }  // namespace bojo

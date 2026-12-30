@@ -1,7 +1,9 @@
 package br.bojo.app
 
-/** Ponte para o motor de áudio em C++ (Oboe). */
-object AudioEngine {
+import br.bojo.app.state.EngineLink
+
+/** Ponte para o motor de áudio em C++ (Oboe + cadeia de pedais). */
+object AudioEngine : EngineLink {
     init {
         System.loadLibrary("bojo")
     }
@@ -9,22 +11,37 @@ object AudioEngine {
     /** Abre entrada e saída nos dispositivos (0 = padrão). Devolve 0 ou o código de erro do Oboe. */
     fun start(inputDeviceId: Int, outputDeviceId: Int): Int = nativeStart(inputDeviceId, outputDeviceId)
     fun stop() = nativeStop()
-    /** Muda um knob ou chave do pedal (ids em Param). */
-    fun setParam(id: Int, value: Float) = nativeSetParam(id, value)
-    val isRunning: Boolean get() = nativeIsRunning()
+    override val isRunning: Boolean get() = nativeIsRunning()
     fun inputLevel(): Float = nativeInputLevel()
     fun outputLevel(): Float = nativeOutputLevel()
     val sampleRate: Int get() = nativeSampleRate()
     val inputChannels: Int get() = nativeInputChannels()
     val outputLatencyMs: Double get() = nativeOutputLatencyMs()
 
+    override fun paramIndex(type: String, key: String): Int = nativeParamIndex(type, key)
+    override fun chainBegin() = nativeChainBegin()
+    override fun chainAdd(type: String): Int = nativeChainAdd(type)
+    override fun chainParam(slot: Int, param: Int, value: Float) = nativeChainParam(slot, param, value)
+    override fun chainFlags(slot: Int, on: Boolean, persist: Boolean, freeze: Boolean) =
+        nativeChainFlags(slot, on, persist, freeze)
+    override fun chainCommit(): Boolean = nativeChainCommit()
+    override fun setParam(slot: Int, param: Int, value: Float): Boolean = nativeSetParam(slot, param, value)
+    override fun setFlag(slot: Int, flag: Int, value: Boolean): Boolean = nativeSetFlag(slot, flag, value)
+
     private external fun nativeStart(inputId: Int, outputId: Int): Int
     private external fun nativeStop()
-    private external fun nativeSetParam(id: Int, value: Float)
     private external fun nativeIsRunning(): Boolean
     private external fun nativeInputLevel(): Float
     private external fun nativeOutputLevel(): Float
     private external fun nativeSampleRate(): Int
     private external fun nativeInputChannels(): Int
     private external fun nativeOutputLatencyMs(): Double
+    private external fun nativeParamIndex(type: String, key: String): Int
+    private external fun nativeChainBegin()
+    private external fun nativeChainAdd(type: String): Int
+    private external fun nativeChainParam(slot: Int, param: Int, value: Float)
+    private external fun nativeChainFlags(slot: Int, on: Boolean, persist: Boolean, freeze: Boolean)
+    private external fun nativeChainCommit(): Boolean
+    private external fun nativeSetParam(slot: Int, param: Int, value: Float): Boolean
+    private external fun nativeSetFlag(slot: Int, flag: Int, value: Boolean): Boolean
 }

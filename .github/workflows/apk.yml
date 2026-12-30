@@ -14,11 +14,13 @@ jobs:
     steps:
       - uses: actions/checkout@v4
 
-      # Testes do som (cauda, Freeze, Persist, pre-delay): se falharem, o APK não sai.
+      # Testes do som e da cadeia de pedais (C++ puro): se falharem, o APK não sai.
       - name: Testes do DSP
         run: |
-          g++ -std=c++17 -O2 -Wall -Wextra -I app/src/main/cpp tests/dsp/hall_test.cpp -o hall_test
-          ./hall_test
+          for t in hall board; do
+            g++ -std=c++17 -O2 -Wall -Wextra -I app/src/main/cpp tests/dsp/${t}_test.cpp -o ${t}_test
+            ./${t}_test
+          done
 
       - uses: actions/setup-java@v4
         with:
@@ -42,7 +44,8 @@ jobs:
           BOJO_KEYSTORE_PASSWORD: ${{ secrets.BOJO_KEYSTORE_PASSWORD }}
           BOJO_KEY_ALIAS: ${{ secrets.BOJO_KEY_ALIAS }}
           BOJO_KEY_PASSWORD: ${{ secrets.BOJO_KEY_PASSWORD }}
-        run: gradle assembleRelease --no-daemon --stacktrace
+        # Testes do Kotlin (presets em JSON, estado) e depois o APK.
+        run: gradle testReleaseUnitTest assembleRelease --no-daemon --stacktrace
 
       - name: Renomear APK
         run: |
