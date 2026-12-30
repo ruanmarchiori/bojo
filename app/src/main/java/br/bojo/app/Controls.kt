@@ -5,7 +5,7 @@ import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.gestures.detectTapGestures
-import androidx.compose.foundation.gestures.detectVerticalDragGestures
+import androidx.compose.foundation.gestures.detectDragGestures
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.runtime.Composable
@@ -25,6 +25,7 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import br.bojo.app.pedals.KnobGesture
 import br.bojo.app.pedals.KnobSpec
 import kotlin.math.cos
 import kotlin.math.sin
@@ -39,8 +40,8 @@ val Vermelho = Color(0xFFE0645A)
 val Gelo = Color(0xFF8FD3F0)
 
 /**
- * Knob desenhado: arraste o dedo para cima ou para baixo para girar; toque duplo volta ao padrão.
- * Uma volta inteira pede cerca de 2,5 vezes a altura do knob. `value` e `onChange` usam a unidade real.
+ * Knob desenhado: gire o dedo em volta dele como num knob de verdade (horário aumenta);
+ * perto do centro, arrastar para cima aumenta. Toque duplo volta ao padrão. `value` e `onChange` usam a unidade real.
  */
 @Composable
 fun Knob(spec: KnobSpec, value: Float, onChange: (Float) -> Unit, size: Dp, accent: Color) {
@@ -53,9 +54,16 @@ fun Knob(spec: KnobSpec, value: Float, onChange: (Float) -> Unit, size: Dp, acce
         Canvas(
             Modifier.size(size)
                 .pointerInput(spec.key) {
-                    detectVerticalDragGestures { c, dy ->
+                    // Posição local durante o arraste: não depende de a tela já ter redesenhado.
+                    var p = 0f
+                    detectDragGestures(onDragStart = { p = current }) { c, _ ->
                         c.consume()
-                        change(spec.valueAt((current - dy / (this.size.height * 2.5f)).coerceIn(0f, 1f)))
+                        val cx = this.size.width / 2f
+                        val cy = this.size.height / 2f
+                        val from = c.previousPosition
+                        val to = c.position
+                        p = KnobGesture.step(p, from.x - cx, from.y - cy, to.x - cx, to.y - cy, this.size.width / 2f)
+                        change(spec.valueAt(p))
                     }
                 }
                 .pointerInput(spec.key) { detectTapGestures(onDoubleTap = { change(spec.default) }) },
