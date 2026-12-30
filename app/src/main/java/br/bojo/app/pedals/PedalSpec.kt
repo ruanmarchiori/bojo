@@ -21,7 +21,11 @@ enum class Unidade {
         SECONDS -> if (v < 10f) String.format(ptBR, "%.1f s", v) else "${v.roundToInt()} s"
         MS -> "${v.roundToInt()} ms"
         PERCENT -> "${(v * 100).roundToInt()}%"
-        HZ -> if (v < 1000f) "${v.roundToInt()} Hz" else String.format(ptBR, "%.1f kHz", v / 1000f)
+        HZ -> when {
+            v < 10f -> String.format(ptBR, "%.1f Hz", v)
+            v < 1000f -> "${v.roundToInt()} Hz"
+            else -> String.format(ptBR, "%.1f kHz", v / 1000f)
+        }
         CHOICE -> v.roundToInt().toString()
     }
 }
@@ -87,6 +91,11 @@ data class PedalSpec(
     val hasFreeze: Boolean,
     /** Chave do arquivo que o pedal usa (o IR do IR Reverb); null = pedal sem arquivo. */
     val fileKey: String? = null,
+    /**
+     * Knob que guarda a semínima em ms (o Time do Delay): o tap e o clock da GP-180 mudam ele.
+     * O knob "sync" do pedal diz se o clock manda (1) ou não (0).
+     */
+    val tempoKey: String? = null,
 ) {
     fun knob(key: String): KnobSpec? = knobs.firstOrNull { it.key == key }
     fun section(s: Section): List<KnobSpec> = knobs.filter { it.section == s }
@@ -241,7 +250,34 @@ object PedalCatalog {
         ),
     )
 
-    val all: List<PedalSpec> = listOf(hall, plate, room, shimmer, cloud, swell, ir)
+    /** Os 7 controles na face; Freeze segura as repetições girando. O tempo segue o tap da GP-180 (clock MIDI pelo USB) ou o knob. */
+    val delay = PedalSpec(
+        type = "delay",
+        name = "Delay",
+        subtitle = "repetições no tempo da música",
+        colorTop = 0xFF2F4A46,
+        colorBottom = 0xFF1D2F2C,
+        hasFreeze = true,
+        tempoKey = "time",
+        knobs = listOf(
+            // O Time é a semínima; a repetição sai em Time × Subdivisão, já com os 50 ms do USB descontados.
+            KnobSpec("time", "Time", 60f, 2000f, 500f, Unidade.MS, Section.FIXED, Curve.LOG),
+            pct("repeats", "Repeats", 0.35f, Section.FIXED),
+            pct("mix", "Mix", 0.4f, Section.FIXED),
+            pct("filter", "Filter", 0.5f, Section.FIXED),
+            pct("grit", "Grit", 0f, Section.FIXED),
+            KnobSpec("modspeed", "Mod Speed", 0.1f, 8f, 0.8f, Unidade.HZ, Section.FIXED, Curve.LOG),
+            pct("moddepth", "Mod Depth", 0.1f, Section.FIXED),
+            KnobSpec(
+                "subdiv", "Subdivisão", 0f, 6f, 0f, Unidade.CHOICE, Section.OWN,
+                choices = listOf("1/4", "1/8 pontuada", "1/8", "1/4 tercina", "1/8 tercina", "1/16", "1/2"),
+            ),
+            KnobSpec("mode", "Modo", 0f, 2f, 0f, Unidade.CHOICE, Section.OWN, choices = listOf("simples", "duplo", "ping-pong")),
+            KnobSpec("sync", "Tempo", 0f, 1f, 1f, Unidade.CHOICE, Section.ADVANCED, choices = listOf("knob", "GP-180")),
+        ),
+    )
+
+    val all: List<PedalSpec> = listOf(hall, plate, room, shimmer, cloud, swell, ir, delay)
 
     /** null para um tipo que esta versão não conhece (preset de uma versão mais nova). */
     fun byType(type: String): PedalSpec? = all.firstOrNull { it.type == type }

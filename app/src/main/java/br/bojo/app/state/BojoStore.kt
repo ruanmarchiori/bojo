@@ -36,6 +36,8 @@ data class BoardState(
     val preset: Preset,
     val frozen: Set<String> = emptySet(),
     val badFiles: Set<String> = emptySet(),
+    /** Tempo do clock MIDI da GP-180 (null = não está chegando clock). */
+    val clockBpm: Float? = null,
 )
 
 /**
@@ -113,6 +115,25 @@ class BojoStore(
         }
         if (PedalCatalog.byType(p.type)?.fileKey == key) pushChain()
         onChanged?.invoke()
+    }
+
+    /**
+     * Clock da GP-180: o tempo novo vai para o Time de todo pedal que segue o clock (knob "sync" = 1).
+     * null = o clock parou; os pedais ficam no último tempo.
+     */
+    fun setClock(bpm: Float?) {
+        if (bpm != _state.value.clockBpm) update { it.copy(clockBpm = bpm) }
+        if (bpm == null || bpm <= 0f) return
+        for (p in preset.pedals) {
+            val spec = PedalCatalog.byType(p.type) ?: continue
+            val key = spec.tempoKey ?: continue
+            val sync = spec.knob("sync")?.let { p.value(it) } ?: 0f
+            if (sync < 0.5f) continue
+            val knob = spec.knob(key) ?: continue
+            val ms = knob.clamp(60_000f / bpm)
+            val now = p.value(knob)
+            if (kotlin.math.abs(ms - now) / now > 0.005f) setKnob(p.id, key, ms)
+        }
     }
 
     /** Troca o preset inteiro (abrir, importar, editor no PC). */

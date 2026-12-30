@@ -40,6 +40,8 @@ import androidx.lifecycle.lifecycleScope
 import br.bojo.app.pedals.PedalCatalog
 import br.bojo.app.preset.PedalState
 import br.bojo.app.state.BojoStore
+import br.bojo.app.tempo.TapTempo
+import br.bojo.app.tempo.msToBpm
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
@@ -58,6 +60,8 @@ class MainActivity : ComponentActivity() {
     private val irFiles = mutableStateOf<List<String>>(emptyList())
     private val notice = mutableStateOf<String?>(null)
     private var importFor: String? = null
+    private lateinit var midi: MidiClock
+    private val midiName = mutableStateOf<String?>(null)
 
     // "Importar IR": o usuário escolhe um WAV; o app guarda uma cópia na pasta de IRs.
     private val pickIr = registerForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
@@ -99,6 +103,9 @@ class MainActivity : ComponentActivity() {
         }
         if (wanted.isNotEmpty()) askPermissions.launch(wanted.toTypedArray())
         irFiles.value = app.irFiles()
+        // Clock da GP-180: o tap da pedaleira comanda o tempo do delay.
+        midi = MidiClock(this) { bpm -> app.store.setClock(bpm) }
+        midi.start()
 
         setContent {
             MaterialTheme(colorScheme = darkColorScheme(primary = Ambar, background = Madeira, surface = Painel)) {
@@ -114,7 +121,13 @@ class MainActivity : ComponentActivity() {
                         importFor = pedalId
                         pickIr.launch(arrayOf("audio/wav", "audio/x-wav", "audio/vnd.wave", "audio/*"))
                     },
-                    onTick = { running.value = AudioEngine.isRunning; checkDropped() },
+                    midiName = midiName.value,
+                    onTick = {
+                        running.value = AudioEngine.isRunning
+                        checkDropped()
+                        midiName.value = midi.deviceName
+                        if (!midi.clockAlive() && app.store.state.value.clockBpm != null) app.store.setClock(null)
+                    },
                 )
             }
         }
@@ -127,6 +140,7 @@ class MainActivity : ComponentActivity() {
 
     override fun onDestroy() {
         audioManager.unregisterAudioDeviceCallback(deviceCallback)
+        midi.stop()
         stopAudio()
         super.onDestroy()
     }
@@ -222,8 +236,10 @@ private fun Tela(
     irFiles: List<String>,
     notice: String?,
     onImportIr: (pedalId: String) -> Unit,
+    midiName: String?,
     onTick: () -> Unit,
 ) {
+    val tap = remember { TapTempo() }
     var inLevel by remember { mutableFloatStateOf(0f) }
     var outLevel by remember { mutableFloatStateOf(0f) }
     var cpu by remember { mutableFloatStateOf(0f) }
@@ -302,16 +318,33 @@ private fun Tela(
                             onTogglePersist = { store.togglePersist(pedal.id) },
                             onToggleFreeze = { store.toggleFreeze(pedal.id) },
                             modifier = Modifier.fillMaxWidth().weight(1f),
-                            extra = spec.fileKey?.let { fk ->
-                                {
-                                    EscolhaIr(
-                                        current = pedal.files[fk].orEmpty(),
-                                        files = irFiles,
-                                        bad = pedal.id in board.badFiles,
-                                        onPick = { store.setFile(pedal.id, fk, it) },
-                                        onImport = { onImportIr(pedal.id) },
-                                    )
+                            extra = when {
+                                spec.fileKey != null -> {
+                                    {
+                                        EscolhaIr(
+                                            current = pedal.files[spec.fileKey].orEmpty(),
+                                            files = irFiles,
+                                            bad = pedal.id in board.badFiles,
+                                            onPick = { store.setFile(pedal.id, spec.fileKey, it) },
+                                            onImport = { onImportIr(pedal.id) },
+                                        )
+                                    }
                                 }
+                                spec.tempoKey != null -> {
+                                    {
+                                        val tk = spec.tempoKey
+                                        PainelTempo(
+                                            ms = pedal.value(spec.knob(tk)!!),
+                                            followsClock = spec.knob("sync")?.let { pedal.value(it) >= 0.5f } == true,
+                                            clockBpm = board.clockBpm,
+                                            midiName = midiName,
+                                            onTap = {
+                                                tap.tap(System.nanoTime())?.let { ms -> store.setKnob(pedal.id, tk, ms) }
+                                            },
+                                        )
+                                    }
+                                }
+                                else -> null
                             },
                         )
                     }
@@ -375,6 +408,31 @@ private fun EscolhaIr(
             modifier = Modifier.clip(RoundedCornerShape(8.dp)).clickable { onImport() }.padding(4.dp),
         )
         if (bad) Text("Não deu para ler este arquivo; tocando o IR embutido.", color = Vermelho, fontSize = 12.sp)
+    }
+}
+
+/** Tempo do delay: de onde vem (clock da GP-180, tap ou knob) e o botão Tap. */
+@Composable
+private fun PainelTempo(ms: Float, followsClock: Boolean, clockBpm: Float?, midiName: String?, onTap: () -> Unit) {
+    val bpm = msToBpm(ms)
+    val origem = when {
+        followsClock && clockBpm != null -> "seguindo o tap da GP-180"
+        followsClock && midiName != null -> "sem clock: ligue Clock Out (USB) na GP-180"
+        followsClock -> "GP-180 MIDI não encontrada; vale o knob e o Tap"
+        else -> "tempo pelo knob e pelo Tap"
+    }
+    Row(verticalAlignment = Alignment.CenterVertically) {
+        Column(Modifier.width(230.dp)) {
+            Text("TEMPO", color = TextoClaro, fontSize = 13.sp, fontWeight = FontWeight.SemiBold)
+            Spacer(Modifier.height(4.dp))
+            Text(
+                String.format(java.util.Locale.forLanguageTag("pt-BR"), "♩ = %.1f bpm", bpm),
+                color = Gelo, fontSize = 20.sp, fontWeight = FontWeight.Medium,
+            )
+            Text(origem, color = if (followsClock && clockBpm != null) Verde else TextoSuave, fontSize = 12.sp)
+        }
+        Spacer(Modifier.width(12.dp))
+        Footswitch("Tap", onTap, 62.dp)
     }
 }
 

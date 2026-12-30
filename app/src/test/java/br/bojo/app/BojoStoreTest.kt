@@ -7,6 +7,7 @@ import br.bojo.app.state.BojoStore
 import br.bojo.app.state.EngineLink
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
 
@@ -181,5 +182,32 @@ class BojoStoreTest {
         for (t in listOf("plate", "room", "shimmer", "cloud", "swell", "ir")) assertTrue(t in types)
         assertTrue(s.preset.pedals.drop(2).none { it.on })
         assertEquals(s.preset.pedals.size, s.preset.pedals.map { it.id }.toSet().size)
+    }
+
+    @Test
+    fun `clock da GP-180 muda o Time so dos delays que seguem o clock`() {
+        val e = FakeEngine()
+        val p = Preset(
+            pedals = listOf(
+                PedalState("d1", "delay"),  // sync padrão = 1
+                PedalState("d2", "delay", knobs = mapOf("sync" to 0f, "time" to 300f)),
+                PedalState("h", "hall"),
+            ),
+        )
+        val s = BojoStore(e, p)
+        s.setClock(100f)
+        assertEquals(600f, s.preset.pedal("d1")!!.knobs["time"]!!, 0.01f)
+        assertEquals(300f, s.preset.pedal("d2")!!.knobs["time"]!!, 0.01f)
+        assertEquals(100f, s.state.value.clockBpm)
+        s.setClock(null)
+        assertNull(s.state.value.clockBpm)
+        assertEquals(600f, s.preset.pedal("d1")!!.knobs["time"]!!, 0.01f)  // fica no último tempo
+    }
+
+    @Test
+    fun `clock muito lento fica no limite do knob`() {
+        val s = BojoStore(FakeEngine(), Preset(pedals = listOf(PedalState("d1", "delay"))))
+        s.setClock(25f)  // 2400 ms: acima do máximo de 2000 ms
+        assertEquals(2000f, s.preset.pedal("d1")!!.knobs["time"]!!, 0.01f)
     }
 }

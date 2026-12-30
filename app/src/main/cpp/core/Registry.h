@@ -4,6 +4,7 @@
 #include <memory>
 
 #include "core/Pedal.h"
+#include "pedals/DelayPedal.h"
 #include "pedals/HallPedal.h"
 #include "pedals/IrPedal.h"
 #include "pedals/ReverbPedals.h"
@@ -26,6 +27,7 @@ inline const PedalDef kPedals[] = {
     {"shimmer", &makePedal<ShimmerPedal>},
     {"swell", &makePedal<SwellPedal>},
     {"ir", &makePedal<IrPedal>},
+    {"delay", &makePedal<DelayPedal>},
 };
 inline constexpr int kPedalCount = int(sizeof(kPedals) / sizeof(kPedals[0]));
 
