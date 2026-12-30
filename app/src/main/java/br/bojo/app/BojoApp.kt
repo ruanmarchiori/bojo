@@ -5,10 +5,14 @@ import android.content.Context
 import android.os.Handler
 import android.os.Looper
 import android.util.Log
+import br.bojo.app.foot.Acao
+import br.bojo.app.foot.FootController
+import br.bojo.app.foot.MidiConfig
 import br.bojo.app.preset.Preset
 import br.bojo.app.preset.PresetCodec
 import br.bojo.app.preset.PresetLibrary
 import br.bojo.app.state.BojoStore
+import br.bojo.app.tempo.TapTempo
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
@@ -43,6 +47,19 @@ class BojoApp : Application() {
     private val _gains = MutableStateFlow(0f to 0f)
     val gains: StateFlow<Pair<Float, Float>> = _gains.asStateFlow()
 
+    /** MIDI: botões do pé e troca de patch da GP-180 (valem para todos os presets). */
+    private val _midi = MutableStateFlow(MidiConfig.padrao())
+    val midi: StateFlow<MidiConfig> = _midi.asStateFlow()
+    val foot = FootController()
+
+    /** Chamado quando outro preset abre: `fromGp` = foi a GP-180 que trocou (não mandar o patch de volta). */
+    var onPresetOpened: ((Preset, fromGp: Boolean) -> Unit)? = null
+
+    private val tapTempo = TapTempo()
+    private val _tapMs = MutableStateFlow<Float?>(null)
+    /** Último tempo do Tap (tela ou pé), em ms. */
+    val tapMs: StateFlow<Float?> = _tapMs.asStateFlow()
+
     /** Pasta dos IRs importados ("Meus arquivos"). */
     val irDir: File by lazy { File(filesDir, "irs").apply { mkdirs() } }
 
@@ -75,6 +92,9 @@ class BojoApp : Application() {
             Log.e("Bojo", "Knobs sem par no motor C++: $it")
         }
         _gains.value = prefs.getFloat("ganhoEntrada", 0f) to prefs.getFloat("ganhoSaida", 0f)
+        _midi.value = prefs.getString("midi", null)?.let { MidiConfig.decode(it) } ?: MidiConfig.padrao()
+        foot.botoes = _midi.value.botoes
+        foot.onAprendeu = { setMidi(_midi.value.copy(botoes = foot.botoes)) }
         refreshList()
     }
 
@@ -106,12 +126,49 @@ class BojoApp : Application() {
         open(list[((i + delta) % list.size + list.size) % list.size])
     }
 
-    fun open(file: String) {
+    fun open(file: String, fromGp: Boolean = false) {
         val p = library.read(file) ?: return
         if (file != currentFile) save()
         currentFile = file
         store.load(p)
         save()
+        onPresetOpened?.invoke(store.preset, fromGp)
+    }
+
+    /** A GP-180 trocou para o patch: abre o preset ligado a ele (se houver e não for o aberto). */
+    fun openPatch(patch: Int) {
+        if (store.preset.patch == patch) return
+        val file = library.files().firstOrNull { library.read(it)?.patch == patch } ?: return
+        open(file, fromGp = true)
+    }
+
+    fun setMidi(c: MidiConfig) {
+        _midi.value = c
+        if (foot.botoes != c.botoes) foot.botoes = c.botoes
+        prefs.edit().putString("midi", MidiConfig.encode(c)).apply()
+    }
+
+    /** Tap (tela ou pé): o tempo vai para todos os delays. */
+    fun tap() {
+        tapTempo.tap(System.nanoTime())?.let { ms ->
+            _tapMs.value = ms
+            store.setTempoMs(ms)
+        }
+    }
+
+    /** Faz o que a pisada pede. */
+    fun perform(a: Acao) {
+        when (a) {
+            Acao.Nada -> {}
+            Acao.CenaAnterior -> store.stepScene(-1)
+            Acao.CenaSeguinte -> store.stepScene(1)
+            is Acao.Cena -> store.selectScene(a.n)
+            Acao.PresetAnterior -> stepPreset(-1)
+            Acao.PresetSeguinte -> stepPreset(1)
+            is Acao.LigaDesliga -> store.togglePosition(a.posicao)
+            Acao.Freeze -> store.toggleFreezeAll()
+            Acao.Tap -> tap()
+        }
     }
 
     /** Preset novo: cópia do atual com outro nome (o "Salvar como"). */

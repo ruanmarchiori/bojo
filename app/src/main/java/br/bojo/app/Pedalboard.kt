@@ -367,6 +367,8 @@ fun BarraInferior(
     bpm: String,
     gp: Pair<String, Color>,
     cpu: Float,
+    choco: Pair<String, Color>,
+    onMidi: () -> Unit,
     onTuner: () -> Unit,
     onTap: () -> Unit,
     onFiles: () -> Unit,
@@ -381,7 +383,7 @@ fun BarraInferior(
         Botao("Tap", onClick = onTap, width = 84.dp)
         Botao("♩ $bpm")
         Botao(gp.first, dot = gp.second)
-        Botao("Chocolate · etapa 6", dot = Color(0xFF6A5C52))
+        Botao(choco.first, dot = choco.second, onClick = onMidi)
         Spacer(Modifier.weight(1f))
         val pct = (cpu * 100).roundToInt()
         Text(

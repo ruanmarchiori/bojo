@@ -38,9 +38,12 @@ import androidx.compose.ui.unit.sp
 import androidx.core.content.ContextCompat
 import androidx.lifecycle.lifecycleScope
 import br.bojo.app.pedals.PedalCatalog
+import br.bojo.app.foot.MidiEvent
+import br.bojo.app.foot.PatchMidi
+import br.bojo.app.preset.Preset
 import br.bojo.app.preset.PresetCodec
+import android.os.SystemClock
 import br.bojo.app.state.BojoStore
-import br.bojo.app.tempo.TapTempo
 import br.bojo.app.tempo.msToBpm
 import br.bojo.app.tuner.Afinador
 import br.bojo.app.tuner.Leitura
@@ -62,8 +65,16 @@ class MainActivity : ComponentActivity() {
     private val irFiles = mutableStateOf<List<String>>(emptyList())
     private val notice = mutableStateOf<String?>(null)
     private var importFor: String? = null
-    private lateinit var midi: MidiClock
+    private lateinit var midi: MidiHub
     private val midiName = mutableStateOf<String?>(null)
+    private val midiUi = mutableStateOf(MidiUi())
+    private val found = mutableStateListOf<Pair<String, String>>()
+    private val monitor = mutableStateListOf<String>()
+
+    // Bluetooth (procurar o Chocolate): pede a permissão e, se der, começa a procurar.
+    private val askBt = registerForActivityResult(ActivityResultContracts.RequestMultiplePermissions()) { r ->
+        if (r.values.all { it }) scanBt() else notice.value = "Sem a permissão de Bluetooth o app não acha o Chocolate."
+    }
 
     // "Importar IR": o usuário escolhe um WAV; o app guarda uma cópia na pasta de IRs.
     private val pickIr = registerForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
@@ -123,8 +134,12 @@ class MainActivity : ComponentActivity() {
         if (wanted.isNotEmpty()) askPermissions.launch(wanted.toTypedArray())
         irFiles.value = app.irFiles()
         // Clock da GP-180: o tap da pedaleira comanda o tempo do delay.
-        midi = MidiClock(this) { bpm -> app.store.setClock(bpm) }
+        // Chocolate e GP-180: pisadas viram ações, a GP-180 pode trocar o preset.
+        midi = MidiHub(this, onTempo = { bpm -> app.store.setClock(bpm) }, onEvent = { fonte, e -> onMidi(fonte, e) })
         midi.start()
+        midi.connectBt(app.midi.value.chocolate)
+        // Trocar de preset no app manda a GP-180 para o patch ligado a ele.
+        app.onPresetOpened = { p, fromGp -> if (!fromGp) sendPatch(p) }
 
         setContent {
             MaterialTheme(colorScheme = darkColorScheme(primary = Ambar, background = Madeira, surface = Painel)) {
@@ -146,11 +161,37 @@ class MainActivity : ComponentActivity() {
                     onImportPreset = { importPreset.launch(arrayOf("application/json", "text/*", "*/*")) },
                     onNotice = { notice.value = it },
                     midiName = midiName.value,
+                    midiUi = midiUi.value,
+                    found = found,
+                    monitor = monitor,
+                    onLearn = { i -> app.foot.aprender(i); midiUi.value = midiUi.value.copy(aprendendo = app.foot.aprendendo) },
+                    onScan = { startScan() },
+                    onConnect = { nome, addr ->
+                        midi.stopScan()
+                        found.clear()
+                        app.setMidi(app.midi.value.copy(chocolate = addr, chocolateNome = nome))
+                        midi.connectBt(addr)
+                    },
+                    onForget = {
+                        app.setMidi(app.midi.value.copy(chocolate = null, chocolateNome = null))
+                        midi.connectBt(null)
+                    },
+                    onSendPatch = {
+                        val p = app.store.preset
+                        notice.value = when {
+                            p.patch == null -> "Este preset não tem patch da GP-180 (escolha em Salvar)."
+                            sendPatch(p) -> "Patch ${p.patch} mandado para a GP-180."
+                            else -> "Não deu para mandar: a GP-180 MIDI não está ligada."
+                        }
+                    },
                     onTick = {
                         running.value = AudioEngine.isRunning
                         checkDropped()
                         midiName.value = midi.deviceName
                         if (!midi.clockAlive() && app.store.state.value.clockBpm != null) app.store.setClock(null)
+                        app.foot.poll(SystemClock.uptimeMillis()).forEach { app.perform(it) }
+                        val ui = MidiUi(midi.btState, midi.btName, midi.scanning, app.foot.aprendendo)
+                        if (ui != midiUi.value) midiUi.value = ui
                     },
                 )
             }
@@ -252,6 +293,38 @@ class MainActivity : ComponentActivity() {
         notice.value = "IR apagado: $name"
     }
 
+    /** Uma mensagem MIDI (já na thread da tela). */
+    private fun onMidi(fonte: String, e: MidiEvent) {
+        monitor.add(0, (if (fonte == "bt") "Bluetooth" else "USB") + " · " + e.descricao())
+        while (monitor.size > 8) monitor.removeAt(monitor.lastIndex)
+        val cfg = app.midi.value
+        if (fonte == "usb" && cfg.seguirGp) PatchMidi.lerPatch(cfg, e)?.let { app.openPatch(it) }
+        app.foot.onEvent(fonte, e, SystemClock.uptimeMillis()).forEach { app.perform(it) }
+        midiUi.value = midiUi.value.copy(aprendendo = app.foot.aprendendo)
+    }
+
+    /** Manda a GP-180 para o patch do preset. Falso se não tem patch ou a GP-180 não está ligada. */
+    private fun sendPatch(p: Preset): Boolean {
+        val msg = p.patch?.let { PatchMidi.mensagem(app.midi.value, it) } ?: return false
+        return midi.sendUsb(msg)
+    }
+
+    private fun startScan() {
+        if (!midi.btAvailable) { notice.value = "Este aparelho não tem Bluetooth MIDI."; return }
+        val missing = midi.missingBtPermissions()
+        if (missing.isNotEmpty()) askBt.launch(missing.toTypedArray()) else scanBt()
+    }
+
+    private fun scanBt() {
+        if (!midi.btEnabled) { notice.value = "Ligue o Bluetooth do tablet."; return }
+        found.clear()
+        val ok = midi.scan { nome, addr -> if (found.none { it.second == addr }) found.add(nome to addr) }
+        if (!ok) notice.value = "Não deu para procurar no Bluetooth."
+        midiUi.value = midiUi.value.copy(scanning = midi.scanning)
+        // Reconecta o aparelho salvo se a permissão acabou de chegar.
+        midi.connectBt(app.midi.value.chocolate)
+    }
+
     // O fluxo caiu (cabo mexeu, outro app pegou o áudio): tenta de novo a cada 2 s.
     private var lastRetry = 0L
     private fun checkDropped() {
@@ -274,7 +347,16 @@ private sealed interface Janelas {
     data object Afinador : Janelas
     data object Arquivos : Janelas
     data object Salvar : Janelas
+    data object Midi : Janelas
 }
+
+/** Estado do MIDI para a tela. */
+data class MidiUi(
+    val bt: MidiHub.Bt = MidiHub.Bt.DESLIGADO,
+    val btName: String? = null,
+    val scanning: Boolean = false,
+    val aprendendo: Int? = null,
+)
 
 @Composable
 private fun Tela(
@@ -292,15 +374,23 @@ private fun Tela(
     onImportPreset: () -> Unit,
     onNotice: (String?) -> Unit,
     midiName: String?,
+    midiUi: MidiUi,
+    found: List<Pair<String, String>>,
+    monitor: List<String>,
+    onLearn: (Int?) -> Unit,
+    onScan: () -> Unit,
+    onConnect: (String, String) -> Unit,
+    onForget: () -> Unit,
+    onSendPatch: () -> Unit,
     onTick: () -> Unit,
 ) {
-    val tap = remember { TapTempo() }
     var inLevel by remember { mutableFloatStateOf(0f) }
     var outLevel by remember { mutableFloatStateOf(0f) }
     var cpu by remember { mutableFloatStateOf(0f) }
     var janela by remember { mutableStateOf<Janelas?>(null) }
     var leitura by remember { mutableStateOf<Leitura?>(null) }
-    var tapMs by remember { mutableStateOf<Float?>(null) }
+    val tapMs by app.tapMs.collectAsState()
+    val midiCfg by app.midi.collectAsState()
     val board by store.state.collectAsState()
     val gains by app.gains.collectAsState()
     val presets by app.presets.collectAsState()
@@ -359,9 +449,14 @@ private fun Tela(
         when {
             clock != null && (delayPedal == null || follows) -> String.format(ptBR, "%.1f · GP-180", clock)
             ms != null -> String.format(ptBR, "%.1f", msToBpm(ms))
-            tapMs != null -> String.format(ptBR, "%.1f · tap", msToBpm(tapMs!!))
+            tapMs != null -> String.format(ptBR, "%.1f · tap", msToBpm(tapMs ?: 500f))
             else -> "—"
         }
+    }
+    val choco = when (midiUi.bt) {
+        MidiHub.Bt.CONECTADO -> "Chocolate" to Verde
+        MidiHub.Bt.CONECTANDO -> "Chocolate · procurando" to Ambar
+        MidiHub.Bt.DESLIGADO -> (if (midiCfg.chocolate != null) "Chocolate desligado" else "MIDI · pé") to Color(0xFF6A5C52)
     }
     val gp = when {
         device == null -> "GP-180 desligada" to Vermelho
@@ -402,9 +497,9 @@ private fun Tela(
                 gp = gp,
                 cpu = cpu,
                 onTuner = { janela = Janelas.Afinador },
-                onTap = {
-                    tap.tap(System.nanoTime())?.let { ms -> tapMs = ms; store.setTempoMs(ms) }
-                },
+                choco = choco,
+                onMidi = { janela = Janelas.Midi },
+                onTap = { app.tap() },
                 onFiles = { janela = Janelas.Arquivos },
                 onSave = { janela = Janelas.Salvar },
             )
@@ -453,9 +548,7 @@ private fun Tela(
                                                 followsClock = spec.knob("sync")?.let { pedal.value(it) >= 0.5f } == true,
                                                 clockBpm = board.clockBpm,
                                                 midiName = midiName,
-                                                onTap = {
-                                                    tap.tap(System.nanoTime())?.let { ms -> store.setKnob(pedal.id, tk, ms) }
-                                                },
+                                                onTap = { app.tap() },
                                             )
                                         }
                                     }
@@ -492,6 +585,26 @@ private fun Tela(
                     onSaveAs = { app.saveAs(it); janela = null; onNotice("Preset novo salvo.") },
                     onDelete = { app.deleteCurrent(); janela = null },
                     onClose = fechar,
+                )
+            }
+            Janelas.Midi -> Sobre({ onLearn(null); janela = null }) {
+                MidiView(
+                    cfg = midiCfg,
+                    pedals = preset.pedals,
+                    aprendendo = midiUi.aprendendo,
+                    bt = midiUi.bt,
+                    btName = midiUi.btName,
+                    scanning = midiUi.scanning,
+                    found = found,
+                    usbName = midiName,
+                    monitor = monitor,
+                    onCfg = { app.setMidi(it) },
+                    onLearn = onLearn,
+                    onScan = onScan,
+                    onConnect = onConnect,
+                    onForget = onForget,
+                    onSendPatch = onSendPatch,
+                    onClose = { onLearn(null); janela = null },
                 )
             }
             null -> {}

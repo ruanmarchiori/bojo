@@ -1,5 +1,6 @@
 <?xml version="1.0" encoding="utf-8"?>
-<manifest xmlns:android="http://schemas.android.com/apk/res/android">
+<manifest xmlns:android="http://schemas.android.com/apk/res/android"
+    xmlns:tools="http://schemas.android.com/tools">
 
     <!-- Entrada de áudio da GP-180 pelo USB. -->
     <uses-permission android:name="android.permission.RECORD_AUDIO" />
@@ -7,6 +8,16 @@
     <uses-feature android:name="android.hardware.usb.host" android:required="false" />
     <!-- Clock MIDI da GP-180 pelo USB (tempo do delay). -->
     <uses-feature android:name="android.software.midi" android:required="false" />
+
+    <!-- M-Vave Chocolate por Bluetooth (MIDI BLE). Android 12+: procurar e conectar, sem localização. -->
+    <uses-feature android:name="android.hardware.bluetooth_le" android:required="false" />
+    <uses-permission android:name="android.permission.BLUETOOTH_SCAN"
+        android:usesPermissionFlags="neverForLocation" tools:targetApi="s" />
+    <uses-permission android:name="android.permission.BLUETOOTH_CONNECT" />
+    <!-- Android 8 a 11: as permissões antigas (procurar Bluetooth pede localização). -->
+    <uses-permission android:name="android.permission.BLUETOOTH" android:maxSdkVersion="30" />
+    <uses-permission android:name="android.permission.BLUETOOTH_ADMIN" android:maxSdkVersion="30" />
+    <uses-permission android:name="android.permission.ACCESS_FINE_LOCATION" android:maxSdkVersion="30" />
 
     <!-- Prioridade de áudio no show: serviço em primeiro plano enquanto o áudio está aberto. -->
     <uses-permission android:name="android.permission.FOREGROUND_SERVICE" />

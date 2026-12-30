@@ -16,6 +16,11 @@ Cada push na branch `main` roda o workflow `.github/workflows/apk.yml`, que comp
 
 ## Etapa atual
 
+**Etapa 6 — controle pelo pé:** o botão do Chocolate na barra de baixo abre a janela de MIDI.
+- **M-Vave Chocolate (Bluetooth):** "Procurar" acha o aparelho e um toque conecta. O app lembra dele e reconecta sozinho quando ele liga ou volta a ficar perto.
+- **Botões do pé:** cada botão tem uma ação ao apertar e outra ao segurar (0,6 s). "Aprender" liga o botão à próxima pisada (Chocolate ou GP-180). Entende os dois jeitos de footswitch mandar CC (momentâneo e alternado), além de Program Change e nota. Mapa inicial do projeto: A cena anterior, B próxima cena, C liga/desliga o 2º pedal, D Freeze (segurar: próximo preset).
+- **GP-180:** trocar de preset no app (setas ou pé) manda a GP-180 para o patch ligado ao preset, e trocar de patch na GP-180 abre o preset ligado a ele. A mensagem é configurável (Program Change ou CC, canal, patch 1 = valor 0), porque ainda falta confirmar o que a GP-180 usa. O monitor da janela mostra tudo o que chega pelo MIDI, para descobrir no primeiro teste.
+
 **Etapa 5 — pedalboard realista:** a tela agora tem o rack no topo (knobs Input e Output, medidores, visor do preset com as setas ‹ › e o patch da GP-180 ligado a ele, e as cenas A–H), os pedais desenhados lado a lado sobre madeira (4 knobs, LED e footswitch; tocar no corpo abre o ajuste fino com todos os knobs), a faixa da cadeia embaixo (o "+" põe qualquer pedal do catálogo, pode haver dois do mesmo tipo; segurar e arrastar muda a ordem) e a barra inferior (afinador, Tap com o BPM, estado da GP-180, "Meus arquivos" e Salvar).
 - Mudar a ordem, pôr ou tirar pedais não corta a cauda dos que continuam: o motor reaproveita o mesmo pedal na cadeia nova, e o pedal tirado some em 100 ms, sem estalo.
 - Cada preset guarda até 8 cenas (quais pedais ligados e os knobs). Trocar de cena só muda valores, sem remontar a cadeia: a cauda continua. Cena vazia começa como cópia da atual.
@@ -34,7 +39,9 @@ Antes de compilar, o workflow roda os testes do som (`tests/dsp/*_test.cpp`) e o
 - `app/src/main/cpp/pedals/` e `dsp/`: os pedais e os algoritmos. Hall, Plate, Room, Cloud, Shimmer e Swell são a mesma rede de atraso (`dsp/Fdn.h`) com configurações próprias; o IR Reverb é convolução particionada (`dsp/Convolver.h`), com o trabalho espalhado pelos blocos de áudio para não dar picos; o Delay fica em `pedals/DelayPedal.h`.
 - `app/src/main/cpp/dsp/Pitch.h` e `app/src/main/java/br/bojo/app/tuner/`: o afinador (detecção da nota e nome/cents).
 - `app/src/main/java/br/bojo/app/Pedalboard.kt`: a tela da etapa 5 (rack, pedalboard, cadeia, barra e janelas).
-- `app/src/main/java/br/bojo/app/tempo/` e `MidiClock.kt`: o tempo vindo do clock MIDI da GP-180 e o tap da tela.
+- `app/src/main/java/br/bojo/app/foot/`: MIDI em Kotlin puro (leitura das mensagens, botões do pé com apertar/segurar, aprender MIDI, mensagens de patch da GP-180).
+- `MidiHub.kt`: o MIDI do Android (GP-180 pelo USB, Chocolate pelo Bluetooth). `MidiView.kt`: a janela de MIDI.
+- `app/src/main/java/br/bojo/app/tempo/`: o tempo vindo do clock MIDI da GP-180 e o tap.
 - `app/src/main/cpp/AudioEngine.*`: só a entrada e a saída de áudio (Oboe).
 - `app/src/main/java/br/bojo/app/pedals/`: a descrição de cada pedal para a tela (nome, cor, knobs, curvas). As chaves dos knobs são as mesmas do C++.
 - `app/src/main/java/br/bojo/app/preset/`: presets em JSON com número de versão (versão 2: cenas e patch da GP-180), um arquivo por preset (`PresetLibrary`). Guardam o valor real dos knobs (4,0 s, 80 ms) pela chave; knob que falta usa o padrão, e o que a versão não conhece é mantido.

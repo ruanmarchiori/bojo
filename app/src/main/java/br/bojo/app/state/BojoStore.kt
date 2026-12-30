@@ -254,6 +254,29 @@ class BojoStore(
         onChanged?.invoke()
     }
 
+    /** Cena seguinte (+1) ou anterior (-1), só entre as cenas que existem, dando a volta. */
+    fun stepScene(delta: Int) {
+        val have = sceneNames().map { Preset.SCENES.indexOf(it[0]) }.sorted()
+        if (have.size < 2) return
+        val i = have.indexOf(preset.scene).coerceAtLeast(0)
+        selectScene(have[((i + delta) % have.size + have.size) % have.size])
+    }
+
+    /** Freeze pelo pé: se algum está congelado, solta todos; senão congela os ligados que têm Freeze. */
+    fun toggleFreezeAll() {
+        val frozen = _state.value.frozen
+        if (frozen.isNotEmpty()) {
+            frozen.forEach { toggleFreeze(it) }
+            return
+        }
+        preset.pedals.filter { it.on && PedalCatalog.byType(it.type)?.hasFreeze == true }.forEach { toggleFreeze(it.id) }
+    }
+
+    /** Liga/desliga o pedal na posição da cadeia (0 = o primeiro). */
+    fun togglePosition(pos: Int) {
+        preset.pedals.getOrNull(pos)?.let { toggleOn(it.id) }
+    }
+
     /** O preset com a cena atual guardada na lista de cenas. */
     private fun withScene(p: Preset): Preset {
         val name = Preset.SCENES[p.scene.coerceIn(0, 7)].toString()
