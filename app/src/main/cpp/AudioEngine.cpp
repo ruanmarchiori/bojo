@@ -1,4 +1,6 @@
 #include "AudioEngine.h"
+
+#include <chrono>
 #include <android/log.h>
 #include <algorithm>
 #include <cmath>
@@ -92,6 +94,7 @@ double AudioEngine::outputLatencyMs() {
 
 oboe::DataCallbackResult AudioEngine::onBothStreamsReady(const void *inputData, int numInputFrames,
                                                          void *outputData, int numOutputFrames) {
+    const auto t0 = std::chrono::steady_clock::now();
     const float *in = static_cast<const float *>(inputData);
     float *out = static_cast<float *>(outputData);
     const int inCh = getInputStream()->getChannelCount();
@@ -132,6 +135,12 @@ oboe::DataCallbackResult AudioEngine::onBothStreamsReady(const void *inputData, 
 
     if (inPeak > inPeak_.load()) inPeak_.store(inPeak);
     if (outPeak > outPeak_.load()) outPeak_.store(outPeak);
+    const int fs = sampleRate_.load();
+    if (fs > 0 && numOutputFrames > 0) {
+        const double used = std::chrono::duration<double>(std::chrono::steady_clock::now() - t0).count();
+        const float load = float(used * fs / numOutputFrames);
+        if (load > cpuPeak_.load()) cpuPeak_.store(load);
+    }
     return oboe::DataCallbackResult::Continue;
 }
 

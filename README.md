@@ -16,14 +16,14 @@ Cada push na branch `main` roda o workflow `.github/workflows/apk.yml`, que comp
 
 ## Etapa atual
 
-**Etapa 2 — o Hall completo:** knobs Decay, Pre-delay, Mix, Tone e Mod; Size e Low End; Mid no "Avançado"; Persist e Freeze. O pre-delay já desconta os cerca de 50 ms do caminho USB. Os ajustes ficam salvos no tablet.
+**Etapa 3 — os outros reverbs:** Hall, Plate, Room, Shimmer, Cloud, Swell e IR Reverb, cada um numa aba (o LED da aba mostra se está ligado). Todos com os 5 knobs fixos, os 2 próprios e o "Avançado"; todos com Persist, e todos menos o IR Reverb com Freeze. O IR Reverb usa um IR embutido ou um WAV importado pelo botão "Importar WAV…" (guardado na pasta do app). O painel da esquerda mostra a carga do processador: acima de ~80%, risco de estalos.
 
-Antes de compilar, o workflow roda os testes do som (`tests/dsp/hall_test.cpp`): se algum falhar, o APK não sai.
+Antes de compilar, o workflow roda os testes do som (`tests/dsp/*_test.cpp`) e os do app (incluindo um que confere se os knobs do Kotlin são iguais aos do C++): se algum falhar, o APK não sai.
 
 ## Como o código está organizado
 
 - `app/src/main/cpp/core/`: motor portátil em C++ puro, sem Android. `Pedal.h` é a interface comum dos pedais; `Board.h` é a cadeia (liga/desliga e Persist iguais para todos, fila de knobs sem travas, troca de cadeia sem estalo); `Registry.h` é a lista de pedais do "+".
-- `app/src/main/cpp/pedals/` e `dsp/`: os pedais e os algoritmos (por enquanto, o Hall).
+- `app/src/main/cpp/pedals/` e `dsp/`: os pedais e os algoritmos. Hall, Plate, Room, Cloud, Shimmer e Swell são a mesma rede de atraso (`dsp/Fdn.h`) com configurações próprias; o IR Reverb é convolução particionada (`dsp/Convolver.h`), com o trabalho espalhado pelos blocos de áudio para não dar picos.
 - `app/src/main/cpp/AudioEngine.*`: só a entrada e a saída de áudio (Oboe).
 - `app/src/main/java/br/bojo/app/pedals/`: a descrição de cada pedal para a tela (nome, cor, knobs, curvas). As chaves dos knobs são as mesmas do C++.
 - `app/src/main/java/br/bojo/app/preset/`: presets em JSON com número de versão. Guardam o valor real dos knobs (4,0 s, 80 ms) pela chave; knob que falta usa o padrão, e o que a versão não conhece é mantido.

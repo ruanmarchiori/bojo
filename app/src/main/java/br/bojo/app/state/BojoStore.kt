@@ -18,6 +18,8 @@ interface EngineLink {
     fun chainCommit(): Boolean
     fun setParam(slot: Int, param: Int, value: Float): Boolean
     fun setFlag(slot: Int, flag: Int, value: Boolean): Boolean
+    /** Arquivo do pedal (caminho completo; vazio = o embutido). Falso se o arquivo não pôde ser usado. */
+    fun chainFile(slot: Int, key: String, path: String): Boolean
 
     companion object {
         const val FLAG_ON = 0
@@ -26,14 +28,26 @@ interface EngineLink {
     }
 }
 
-/** Estado da tela: o preset (salvo) e os pedais congelados (nunca salvos). */
-data class BoardState(val preset: Preset, val frozen: Set<String> = emptySet())
+/**
+ * Estado da tela: o preset (salvo), os pedais congelados (nunca salvos) e os pedais cujo arquivo
+ * não pôde ser lido (estão usando o IR embutido).
+ */
+data class BoardState(
+    val preset: Preset,
+    val frozen: Set<String> = emptySet(),
+    val badFiles: Set<String> = emptySet(),
+)
 
 /**
  * Lugar único do estado do pedalboard. A tela e, na etapa 8, o editor no PC leem daqui
  * e mudam por aqui; cada mudança vai para o motor na hora e avisa para salvar.
  */
-class BojoStore(private val engine: EngineLink, initial: Preset) {
+class BojoStore(
+    private val engine: EngineLink,
+    initial: Preset,
+    /** Nome do arquivo no preset → caminho completo no aparelho ("" = o embutido). */
+    private val filePath: (String) -> String = { it },
+) {
     private val _state = MutableStateFlow(BoardState(initial))
     val state: StateFlow<BoardState> = _state.asStateFlow()
 
@@ -87,9 +101,23 @@ class BojoStore(private val engine: EngineLink, initial: Preset) {
         slots[pedalId]?.takeIf { it >= 0 }?.let { engine.setFlag(it, EngineLink.FLAG_FREEZE, now) }
     }
 
+    /** Escolhe o arquivo do pedal (nome na pasta de IRs; vazio = o embutido) e remonta a cadeia. */
+    fun setFile(pedalId: String, key: String, name: String) {
+        val p = preset.pedal(pedalId) ?: return
+        update {
+            it.copy(
+                preset = it.preset.updatePedal(pedalId) { s ->
+                    s.copy(files = if (name.isEmpty()) s.files - key else s.files + (key to name))
+                },
+            )
+        }
+        if (PedalCatalog.byType(p.type)?.fileKey == key) pushChain()
+        onChanged?.invoke()
+    }
+
     /** Troca o preset inteiro (abrir, importar, editor no PC). */
     fun load(p: Preset) {
-        update { BoardState(p) }
+        update { BoardState(PresetCodec.withCatalog(p)) }
         pushChain()
         onChanged?.invoke()
     }
@@ -102,6 +130,7 @@ class BojoStore(private val engine: EngineLink, initial: Preset) {
         val st = _state.value
         engine.chainBegin()
         val map = HashMap<String, Int>()
+        val bad = HashSet<String>()
         for (p in st.preset.pedals) {
             val spec = PedalCatalog.byType(p.type)
             val slot = if (spec != null) engine.chainAdd(p.type) else -1
@@ -111,9 +140,14 @@ class BojoStore(private val engine: EngineLink, initial: Preset) {
                 val idx = index(p.type, k.key)
                 if (idx >= 0) engine.chainParam(slot, idx, p.value(k))
             }
+            spec.fileKey?.let { key ->
+                val name = p.files[key].orEmpty()
+                if (!engine.chainFile(slot, key, filePath(name)) && name.isNotEmpty()) bad += p.id
+            }
             engine.chainFlags(slot, p.on, p.persist, p.id in st.frozen)
         }
         slots = map
+        if (bad != st.badFiles) update { it.copy(badFiles = bad) }
         return engine.chainCommit()
     }
 

@@ -17,7 +17,7 @@ jobs:
       # Testes do som e da cadeia de pedais (C++ puro): se falharem, o APK não sai.
       - name: Testes do DSP
         run: |
-          for t in hall board; do
+          for t in hall board reverbs ir; do
             g++ -std=c++17 -O2 -Wall -Wextra -I app/src/main/cpp tests/dsp/${t}_test.cpp -o ${t}_test
             ./${t}_test
           done

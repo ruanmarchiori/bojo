@@ -17,6 +17,8 @@ object AudioEngine : EngineLink {
     val sampleRate: Int get() = nativeSampleRate()
     val inputChannels: Int get() = nativeInputChannels()
     val outputLatencyMs: Double get() = nativeOutputLatencyMs()
+    /** Maior carga do processador desde a última leitura (1 = no limite; acima disso, estalos). */
+    fun cpuLoad(): Float = nativeCpuLoad()
 
     override fun paramIndex(type: String, key: String): Int = nativeParamIndex(type, key)
     override fun chainBegin() = nativeChainBegin()
@@ -27,6 +29,7 @@ object AudioEngine : EngineLink {
     override fun chainCommit(): Boolean = nativeChainCommit()
     override fun setParam(slot: Int, param: Int, value: Float): Boolean = nativeSetParam(slot, param, value)
     override fun setFlag(slot: Int, flag: Int, value: Boolean): Boolean = nativeSetFlag(slot, flag, value)
+    override fun chainFile(slot: Int, key: String, path: String): Boolean = nativeChainFile(slot, key, path)
 
     private external fun nativeStart(inputId: Int, outputId: Int): Int
     private external fun nativeStop()
@@ -36,6 +39,8 @@ object AudioEngine : EngineLink {
     private external fun nativeSampleRate(): Int
     private external fun nativeInputChannels(): Int
     private external fun nativeOutputLatencyMs(): Double
+    private external fun nativeCpuLoad(): Float
+    private external fun nativeChainFile(slot: Int, key: String, path: String): Boolean
     private external fun nativeParamIndex(type: String, key: String): Int
     private external fun nativeChainBegin()
     private external fun nativeChainAdd(type: String): Int

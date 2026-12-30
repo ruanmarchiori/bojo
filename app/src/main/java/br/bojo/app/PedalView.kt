@@ -38,6 +38,8 @@ fun PedalView(
     onTogglePersist: () -> Unit,
     onToggleFreeze: () -> Unit,
     modifier: Modifier = Modifier,
+    /** Algo próprio do pedal ao lado dos knobs próprios (a escolha do IR no IR Reverb). */
+    extra: (@Composable () -> Unit)? = null,
 ) {
     var avancado by remember { mutableStateOf(false) }
     val shape = RoundedCornerShape(22.dp)
@@ -74,6 +76,7 @@ fun PedalView(
                 Knob(k, state.value(k), { onKnob(k.key, it) }, 76.dp, Gelo)
                 Spacer(Modifier.width(22.dp))
             }
+            extra?.invoke()
             Spacer(Modifier.weight(1f))
             if (spec.hasFreeze) {
                 Footswitch(if (frozen) "Freeze ligado" else "Freeze", onToggleFreeze, 70.dp)

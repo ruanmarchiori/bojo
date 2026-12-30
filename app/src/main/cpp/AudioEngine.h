@@ -26,6 +26,8 @@ public:
     // Picos recentes (0..1) para os medidores da tela.
     float inputLevel() { return inPeak_.exchange(0.f); }
     float outputLevel() { return outPeak_.exchange(0.f); }
+    // Maior carga recente do processador (tempo do callback / duração do bloco; 1 = no limite).
+    float cpuLoad() { return cpuPeak_.exchange(0.f); }
     int sampleRate() const { return sampleRate_.load(); }
     int inputChannels() const { return inChannels_.load(); }
     // Latência estimada da saída, em ms (-1 se indisponível).
@@ -46,6 +48,7 @@ private:
     std::atomic<bool> running_{false};
     std::atomic<float> inPeak_{0.f};
     std::atomic<float> outPeak_{0.f};
+    std::atomic<float> cpuPeak_{0.f};
     std::atomic<int> sampleRate_{0};
     std::atomic<int> inChannels_{0};
 };

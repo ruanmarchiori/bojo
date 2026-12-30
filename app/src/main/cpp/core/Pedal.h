@@ -33,6 +33,12 @@ public:
     virtual bool hasFreeze() const { return false; }
     virtual void setFreeze(bool) {}
 
+    /**
+     * Arquivo usado pelo pedal (o IR do IR Reverb), pela chave. Caminho vazio = o padrão embutido.
+     * Fora da thread de áudio, antes do init. Falso se o arquivo não pôde ser usado (fica o padrão).
+     */
+    virtual bool setFile(const char * /*key*/, const char * /*path*/) { return false; }
+
     /** `n` amostras de entrada estéreo → `n` amostras só do efeito. */
     virtual void process(const float *inL, const float *inR, float *wetL, float *wetR, int n) = 0;
 

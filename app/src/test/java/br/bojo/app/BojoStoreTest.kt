@@ -20,7 +20,7 @@ private class FakeEngine(var running: Boolean = true) : EngineLink {
     override fun chainBegin() { log += "begin"; n = 0 }
     override fun chainAdd(type: String): Int {
         log += "add $type"
-        return if (type == "hall") n++ else -1
+        return if (type == "hall" || type == "ir") n++ else -1
     }
     override fun chainParam(slot: Int, param: Int, value: Float) { log += "cp $slot $param $value" }
     override fun chainFlags(slot: Int, on: Boolean, persist: Boolean, freeze: Boolean) {
@@ -29,6 +29,8 @@ private class FakeEngine(var running: Boolean = true) : EngineLink {
     override fun chainCommit(): Boolean { log += "commit"; return running }
     override fun setParam(slot: Int, param: Int, value: Float): Boolean { log += "set $slot $param $value"; return true }
     override fun setFlag(slot: Int, flag: Int, value: Boolean): Boolean { log += "flag $slot $flag $value"; return true }
+    var fileOk = true
+    override fun chainFile(slot: Int, key: String, path: String): Boolean { log += "file $slot $key $path"; return fileOk }
 }
 
 class BojoStoreTest {
@@ -128,5 +130,56 @@ class BojoStoreTest {
             override fun paramIndex(type: String, key: String) = if (key == "mid") -1 else 0
         }
         assertEquals(listOf("hall.mid"), BojoStore(e, twoHalls()).missingKeys())
+    }
+
+    @Test
+    fun `IR Reverb recebe o caminho do arquivo antes de publicar a cadeia`() {
+        val e = FakeEngine()
+        val p = Preset(pedals = listOf(PedalState("ir-1", "ir", files = mapOf("ir" to "igreja.wav"))))
+        val s = BojoStore(e, p, filePath = { if (it.isEmpty()) "" else "/irs/$it" })
+        s.pushChain()
+        val file = e.log.indexOf("file 0 ir /irs/igreja.wav")
+        assertTrue(file >= 0)
+        assertTrue(file < e.log.indexOf("commit"))
+    }
+
+    @Test
+    fun `escolher outro IR salva no preset e remonta a cadeia`() {
+        val e = FakeEngine()
+        val s = BojoStore(e, Preset(pedals = listOf(PedalState("ir-1", "ir"))), filePath = { it })
+        s.pushChain()
+        var saves = 0
+        s.onChanged = { saves++ }
+        e.log.clear()
+        s.setFile("ir-1", "ir", "sala.wav")
+        assertEquals("sala.wav", s.preset.pedal("ir-1")!!.files["ir"])
+        assertTrue(e.log.contains("file 0 ir sala.wav"))
+        assertEquals(1, saves)
+        s.setFile("ir-1", "ir", "")
+        assertTrue(s.preset.pedal("ir-1")!!.files.isEmpty())
+        assertTrue(e.log.contains("file 0 ir "))
+    }
+
+    @Test
+    fun `arquivo que o motor recusa fica marcado, o embutido nunca`() {
+        val e = FakeEngine().apply { fileOk = false }
+        val s = BojoStore(e, Preset(pedals = listOf(PedalState("ir-1", "ir", files = mapOf("ir" to "ruim.wav")))))
+        s.pushChain()
+        assertEquals(setOf("ir-1"), s.state.value.badFiles)
+        s.setFile("ir-1", "ir", "")
+        assertTrue(s.state.value.badFiles.isEmpty())
+    }
+
+    @Test
+    fun `abrir um preset antigo acrescenta os pedais novos desligados, sem mexer nos antigos`() {
+        val e = FakeEngine()
+        val s = BojoStore(e, twoHalls())
+        s.load(twoHalls())
+        val types = s.preset.pedals.map { it.type }
+        assertEquals(listOf("hall", "hall"), types.take(2))
+        assertEquals(8f, s.preset.pedal("a")!!.knobs["decay"])
+        for (t in listOf("plate", "room", "shimmer", "cloud", "swell", "ir")) assertTrue(t in types)
+        assertTrue(s.preset.pedals.drop(2).none { it.on })
+        assertEquals(s.preset.pedals.size, s.preset.pedals.map { it.id }.toSet().size)
     }
 }

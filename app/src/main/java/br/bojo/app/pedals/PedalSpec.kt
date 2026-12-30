@@ -13,14 +13,16 @@ enum class Curve { LINEAR, LOG }
 
 private val ptBR: Locale = Locale.forLanguageTag("pt-BR")
 
-/** Como o valor aparece na tela. */
+/** Como o valor aparece na tela. CHOICE: o valor é a posição numa lista de opções (0, 1, 2...). */
 enum class Unidade {
-    SECONDS, MS, PERCENT;
+    SECONDS, MS, PERCENT, HZ, CHOICE;
 
     fun format(v: Float): String = when (this) {
         SECONDS -> if (v < 10f) String.format(ptBR, "%.1f s", v) else "${v.roundToInt()} s"
         MS -> "${v.roundToInt()} ms"
         PERCENT -> "${(v * 100).roundToInt()}%"
+        HZ -> if (v < 1000f) "${v.roundToInt()} Hz" else String.format(ptBR, "%.1f kHz", v / 1000f)
+        CHOICE -> v.roundToInt().toString()
     }
 }
 
@@ -38,16 +40,24 @@ data class KnobSpec(
     val unit: Unidade,
     val section: Section,
     val curve: Curve = Curve.LINEAR,
+    /** Nomes das opções de um knob CHOICE, na ordem dos valores (min, min+1, ...). */
+    val choices: List<String> = emptyList(),
 ) {
-    fun clamp(v: Float): Float = if (v.isNaN()) default else v.coerceIn(min, max)
+    fun clamp(v: Float): Float {
+        if (v.isNaN()) return default
+        val c = v.coerceIn(min, max)
+        return if (unit == Unidade.CHOICE) c.roundToInt().toFloat() else c
+    }
 
     /** Posição do knob (0 a 1) → valor. */
     fun valueAt(pos: Float): Float {
         val p = pos.coerceIn(0f, 1f)
-        return when (curve) {
-            Curve.LINEAR -> min + (max - min) * p
-            Curve.LOG -> min * (max / min).pow(p)
-        }
+        return clamp(
+            when (curve) {
+                Curve.LINEAR -> min + (max - min) * p
+                Curve.LOG -> min * (max / min).pow(p)
+            },
+        )
     }
 
     /** Valor → posição do knob (0 a 1). */
@@ -59,7 +69,11 @@ data class KnobSpec(
         }.coerceIn(0f, 1f)
     }
 
-    fun format(value: Float): String = unit.format(clamp(value))
+    fun format(value: Float): String {
+        val v = clamp(value)
+        if (unit == Unidade.CHOICE) choices.getOrNull((v - min).roundToInt())?.let { return it }
+        return unit.format(v)
+    }
 }
 
 /** Um tipo de pedal: nome, cor e knobs. O `type` é igual ao do C++ (Registry.h). */
@@ -71,10 +85,21 @@ data class PedalSpec(
     val colorBottom: Long,
     val knobs: List<KnobSpec>,
     val hasFreeze: Boolean,
+    /** Chave do arquivo que o pedal usa (o IR do IR Reverb); null = pedal sem arquivo. */
+    val fileKey: String? = null,
 ) {
     fun knob(key: String): KnobSpec? = knobs.firstOrNull { it.key == key }
     fun section(s: Section): List<KnobSpec> = knobs.filter { it.section == s }
 }
+
+// Knobs que se repetem nos reverbs. Os 5 fixos seguem a mesma ordem em todos.
+// O knob mostra o pre-delay que você ouve: os 50 ms do caminho USB já contam.
+private fun decay(min: Float, max: Float, def: Float) =
+    KnobSpec("decay", "Decay", min, max, def, Unidade.SECONDS, Section.FIXED, Curve.LOG)
+private fun predelay(max: Float = 500f, def: Float = 50f) =
+    KnobSpec("predelay", "Pre-delay", 50f, max, def, Unidade.MS, Section.FIXED)
+private fun pct(key: String, label: String, def: Float, section: Section) =
+    KnobSpec(key, label, 0f, 1f, def, Unidade.PERCENT, section)
 
 /** Lista dos pedais do app: alimenta o "+" da cadeia. Pedal novo = uma entrada aqui e uma no Registry.h. */
 object PedalCatalog {
@@ -86,19 +111,137 @@ object PedalCatalog {
         colorBottom = 0xFF182A33,
         hasFreeze = true,
         knobs = listOf(
-            KnobSpec("decay", "Decay", 0.5f, 20f, 4f, Unidade.SECONDS, Section.FIXED, Curve.LOG),
-            // O knob mostra o pre-delay que você ouve: os 50 ms do caminho USB já contam.
-            KnobSpec("predelay", "Pre-delay", 50f, 500f, 60f, Unidade.MS, Section.FIXED),
-            KnobSpec("mix", "Mix", 0f, 1f, 0.5f, Unidade.PERCENT, Section.FIXED),
-            KnobSpec("tone", "Tone", 0f, 1f, 0.5f, Unidade.PERCENT, Section.FIXED),
-            KnobSpec("mod", "Mod", 0f, 1f, 0.3f, Unidade.PERCENT, Section.FIXED),
-            KnobSpec("size", "Size", 0f, 1f, 0.6f, Unidade.PERCENT, Section.OWN),
-            KnobSpec("lowend", "Low End", 0f, 1f, 0.5f, Unidade.PERCENT, Section.OWN),
-            KnobSpec("mid", "Mid", 0f, 1f, 0.5f, Unidade.PERCENT, Section.ADVANCED),
+            decay(0.5f, 20f, 4f),
+            predelay(def = 60f),
+            pct("mix", "Mix", 0.5f, Section.FIXED),
+            pct("tone", "Tone", 0.5f, Section.FIXED),
+            pct("mod", "Mod", 0.3f, Section.FIXED),
+            pct("size", "Size", 0.6f, Section.OWN),
+            pct("lowend", "Low End", 0.5f, Section.OWN),
+            pct("mid", "Mid", 0.5f, Section.ADVANCED),
         ),
     )
 
-    val all: List<PedalSpec> = listOf(hall)
+    val plate = PedalSpec(
+        type = "plate",
+        name = "Plate",
+        subtitle = "denso e brilhante, para dedilhado",
+        colorTop = 0xFF4A4038,
+        colorBottom = 0xFF2E2722,
+        hasFreeze = true,
+        knobs = listOf(
+            decay(0.5f, 10f, 2.5f),
+            predelay(),
+            pct("mix", "Mix", 0.5f, Section.FIXED),
+            pct("tone", "Tone", 0.65f, Section.FIXED),
+            pct("mod", "Mod", 0.2f, Section.FIXED),
+            pct("size", "Size", 0.5f, Section.OWN),
+            pct("lowend", "Low End", 0.4f, Section.OWN),
+            pct("diffusion", "Diffusion", 0.7f, Section.ADVANCED),
+        ),
+    )
+
+    val room = PedalSpec(
+        type = "room",
+        name = "Room",
+        subtitle = "ambiência curta, dá corpo",
+        colorTop = 0xFF3D4A35,
+        colorBottom = 0xFF263022,
+        hasFreeze = true,
+        knobs = listOf(
+            decay(0.2f, 4f, 0.9f),
+            predelay(max = 300f),
+            pct("mix", "Mix", 0.45f, Section.FIXED),
+            pct("tone", "Tone", 0.5f, Section.FIXED),
+            pct("mod", "Mod", 0.15f, Section.FIXED),
+            pct("size", "Size", 0.5f, Section.OWN),
+            pct("diffusion", "Diffusion", 0.5f, Section.OWN),
+            pct("lowend", "Low End", 0.5f, Section.ADVANCED),
+        ),
+    )
+
+    val shimmer = PedalSpec(
+        type = "shimmer",
+        name = "Shimmer",
+        subtitle = "cauda com oitavas acima",
+        colorTop = 0xFF3F3A5C,
+        colorBottom = 0xFF27243B,
+        hasFreeze = true,
+        knobs = listOf(
+            decay(1f, 30f, 8f),
+            predelay(def = 60f),
+            pct("mix", "Mix", 0.5f, Section.FIXED),
+            pct("tone", "Tone", 0.5f, Section.FIXED),
+            pct("mod", "Mod", 0.4f, Section.FIXED),
+            pct("amount", "Amount", 0.5f, Section.OWN),
+            KnobSpec("shift1", "Shift 1", 0f, 2f, 0f, Unidade.CHOICE, Section.OWN, choices = listOf("+12", "+7", "−12")),
+            KnobSpec(
+                "shift2", "Shift 2", 0f, 5f, 0f, Unidade.CHOICE, Section.ADVANCED,
+                choices = listOf("desligado", "+12", "+7", "+5", "−12", "+24"),
+            ),
+            KnobSpec("mode", "Mode", 0f, 1f, 0f, Unidade.CHOICE, Section.ADVANCED, choices = listOf("Cascata", "Simples")),
+            pct("lowend", "Low End", 0.5f, Section.ADVANCED),
+        ),
+    )
+
+    val cloud = PedalSpec(
+        type = "cloud",
+        name = "Cloud",
+        subtitle = "reverb gigante que vira um tapete",
+        colorTop = 0xFF3A4E5E,
+        colorBottom = 0xFF23313D,
+        hasFreeze = true,
+        knobs = listOf(
+            decay(1f, 40f, 12f),
+            predelay(),
+            pct("mix", "Mix", 0.5f, Section.FIXED),
+            pct("tone", "Tone", 0.4f, Section.FIXED),
+            pct("mod", "Mod", 0.5f, Section.FIXED),
+            pct("diffusion", "Diffusion", 0.7f, Section.OWN),
+            pct("bloom", "Bloom", 0.6f, Section.OWN),
+            pct("lowend", "Low End", 0.5f, Section.ADVANCED),
+        ),
+    )
+
+    val swell = PedalSpec(
+        type = "swell",
+        name = "Swell",
+        subtitle = "pad que cresce atrás do violão",
+        colorTop = 0xFF5A3F3A,
+        colorBottom = 0xFF3A2824,
+        hasFreeze = true,
+        knobs = listOf(
+            decay(0.5f, 20f, 4f),
+            predelay(),
+            pct("mix", "Mix", 0.55f, Section.FIXED),
+            pct("tone", "Tone", 0.5f, Section.FIXED),
+            pct("mod", "Mod", 0.3f, Section.FIXED),
+            KnobSpec("rise", "Rise", 0.1f, 4f, 1f, Unidade.SECONDS, Section.OWN, Curve.LOG),
+            pct("sensitivity", "Sensitivity", 0.5f, Section.OWN),
+            pct("lowend", "Low End", 0.5f, Section.ADVANCED),
+        ),
+    )
+
+    /** Sem Freeze e sem Mod: a convolução não tem realimentação para congelar nem modular. */
+    val ir = PedalSpec(
+        type = "ir",
+        name = "IR Reverb",
+        subtitle = "a acústica de um espaço real",
+        colorTop = 0xFF4D4433,
+        colorBottom = 0xFF302A1F,
+        hasFreeze = false,
+        fileKey = "ir",
+        knobs = listOf(
+            KnobSpec("length", "Length", 0.2f, 6f, 6f, Unidade.SECONDS, Section.FIXED, Curve.LOG),
+            predelay(),
+            pct("mix", "Mix", 0.5f, Section.FIXED),
+            KnobSpec("highcut", "High Cut", 1000f, 20000f, 12000f, Unidade.HZ, Section.FIXED, Curve.LOG),
+            KnobSpec("lowcut", "Low Cut", 20f, 1000f, 100f, Unidade.HZ, Section.ADVANCED, Curve.LOG),
+            KnobSpec("width", "Width", 0f, 1.5f, 1f, Unidade.PERCENT, Section.ADVANCED),
+        ),
+    )
+
+    val all: List<PedalSpec> = listOf(hall, plate, room, shimmer, cloud, swell, ir)
 
     /** null para um tipo que esta versão não conhece (preset de uma versão mais nova). */
     fun byType(type: String): PedalSpec? = all.firstOrNull { it.type == type }

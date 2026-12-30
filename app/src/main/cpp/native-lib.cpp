@@ -38,6 +38,9 @@ Java_br_bojo_app_AudioEngine_nativeOutputLevel(JNIEnv *, jobject) { return engin
 JNIEXPORT jint JNICALL
 Java_br_bojo_app_AudioEngine_nativeSampleRate(JNIEnv *, jobject) { return engine.sampleRate(); }
 
+JNIEXPORT jfloat JNICALL
+Java_br_bojo_app_AudioEngine_nativeCpuLoad(JNIEnv *, jobject) { return engine.cpuLoad(); }
+
 JNIEXPORT jint JNICALL
 Java_br_bojo_app_AudioEngine_nativeInputChannels(JNIEnv *, jobject) { return engine.inputChannels(); }
 
@@ -79,6 +82,14 @@ Java_br_bojo_app_AudioEngine_nativeChainFlags(JNIEnv *, jobject, jint slot, jboo
         s->setPersist(persist);
         s->setFreeze(freeze);
     }
+}
+
+/** Arquivo do pedal (o IR). Caminho vazio = o embutido. Falso se o arquivo não pôde ser usado. */
+JNIEXPORT jboolean JNICALL
+Java_br_bojo_app_AudioEngine_nativeChainFile(JNIEnv *env, jobject, jint slot, jstring key, jstring path) {
+    if (!building) return false;
+    auto *s = building->slot(slot);
+    return s && s->pedal().setFile(str(env, key).c_str(), str(env, path).c_str());
 }
 
 /** Publica a cadeia montada. Falso se o áudio ainda não abriu (a tela manda de novo quando abrir). */

@@ -20,10 +20,22 @@ class BojoApp : Application() {
     private val saveNow = Runnable { save() }
     private val presetFile by lazy { File(filesDir, "presets/atual.json") }
 
+    /** Pasta dos IRs importados ("Meus arquivos"). */
+    val irDir: File by lazy { File(filesDir, "irs").apply { mkdirs() } }
+
+    /** Nomes dos IRs importados, em ordem alfabética. */
+    fun irFiles(): List<String> =
+        irDir.listFiles { f -> f.isFile && f.name.endsWith(".wav", ignoreCase = true) }
+            ?.map { it.name }?.sortedBy { it.lowercase() } ?: emptyList()
+
     override fun onCreate() {
         super.onCreate()
         val saved = runCatching { presetFile.readText() }.getOrNull()?.let { PresetCodec.decode(it) }
-        store = BojoStore(AudioEngine, saved ?: PresetCodec.default())
+        store = BojoStore(
+            AudioEngine,
+            saved?.let { PresetCodec.withCatalog(it) } ?: PresetCodec.default(),
+            filePath = { name -> if (name.isEmpty()) "" else File(irDir, name).absolutePath },
+        )
         // Salva 0,4 s depois da última mudança (girar um knob gera muitas mudanças seguidas).
         store.onChanged = {
             main.removeCallbacks(saveNow)

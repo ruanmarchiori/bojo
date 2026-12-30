@@ -5,6 +5,8 @@
 
 #include "core/Pedal.h"
 #include "pedals/HallPedal.h"
+#include "pedals/IrPedal.h"
+#include "pedals/ReverbPedals.h"
 
 namespace bojo {
 
@@ -18,6 +20,12 @@ std::unique_ptr<Pedal> makePedal() { return std::make_unique<T>(); }
 
 inline const PedalDef kPedals[] = {
     {"hall", &makePedal<HallPedal>},
+    {"plate", &makePedal<PlatePedal>},
+    {"room", &makePedal<RoomPedal>},
+    {"cloud", &makePedal<CloudPedal>},
+    {"shimmer", &makePedal<ShimmerPedal>},
+    {"swell", &makePedal<SwellPedal>},
+    {"ir", &makePedal<IrPedal>},
 };
 inline constexpr int kPedalCount = int(sizeof(kPedals) / sizeof(kPedals[0]));
 

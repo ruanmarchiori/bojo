@@ -2,6 +2,7 @@ package br.bojo.app
 
 import br.bojo.app.pedals.Curve
 import br.bojo.app.pedals.PedalCatalog
+import br.bojo.app.pedals.Unidade
 import br.bojo.app.preset.PedalState
 import br.bojo.app.preset.Preset
 import br.bojo.app.preset.PresetCodec
@@ -78,10 +79,12 @@ class PresetTest {
     }
 
     @Test
-    fun `preset padrao tem um Hall com os valores padrao`() {
+    fun `preset padrao tem o Hall ligado e os outros pedais desligados`() {
         val p = PresetCodec.default()
-        assertEquals(listOf("hall"), p.pedals.map { it.type })
+        assertEquals(PedalCatalog.all.map { it.type }, p.pedals.map { it.type })
         assertEquals(4f, p.pedals[0].value(hall.knob("decay")!!), 1e-6f)
+        assertTrue(p.pedals[0].on)
+        assertTrue(p.pedals.drop(1).none { it.on })
     }
 
     @Test
@@ -91,6 +94,7 @@ class PresetTest {
             assertEquals("chave repetida em ${spec.type}", keys.size, keys.toSet().size)
             for (k in spec.knobs) {
                 assertTrue("${k.key}: padrão fora da faixa", k.default in k.min..k.max)
+                if (k.unit == Unidade.CHOICE) continue  // em degraus: testado à parte
                 for (pos in listOf(0f, 0.25f, 0.5f, 0.9f, 1f)) {
                     assertEquals("${spec.type}.${k.key} em $pos", pos, k.posOf(k.valueAt(pos)), 1e-4f)
                 }

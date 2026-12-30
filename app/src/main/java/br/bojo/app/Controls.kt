@@ -53,7 +53,7 @@ fun Knob(spec: KnobSpec, value: Float, onChange: (Float) -> Unit, size: Dp, acce
         Spacer(Modifier.height(6.dp))
         Canvas(
             Modifier.size(size)
-                .pointerInput(spec.key) {
+                .pointerInput(spec) {
                     // Posição local durante o arraste: não depende de a tela já ter redesenhado.
                     var p = 0f
                     detectDragGestures(onDragStart = { p = current }) { c, _ ->
@@ -66,7 +66,7 @@ fun Knob(spec: KnobSpec, value: Float, onChange: (Float) -> Unit, size: Dp, acce
                         change(spec.valueAt(p))
                     }
                 }
-                .pointerInput(spec.key) { detectTapGestures(onDoubleTap = { change(spec.default) }) },
+                .pointerInput(spec) { detectTapGestures(onDoubleTap = { change(spec.default) }) },
         ) {
             val r = this.size.minDimension / 2f
             val c = Offset(this.size.width / 2f, this.size.height / 2f)

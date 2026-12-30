@@ -40,6 +40,8 @@ data class PedalState(
     val persist: Boolean = true,
     /** Valores na unidade real, pela chave do knob ("decay" → 4.0 s). */
     val knobs: Map<String, Float> = emptyMap(),
+    /** Arquivos escolhidos, pela chave ("ir" → "igreja.wav", na pasta de IRs). Sem entrada = o embutido. */
+    val files: Map<String, String> = emptyMap(),
 ) {
     /** Valor do knob: o salvo (limitado à faixa) ou o padrão. */
     fun value(spec: KnobSpec): Float = knobs[spec.key]?.let { spec.clamp(it) } ?: spec.default
@@ -70,8 +72,26 @@ object PresetCodec {
         null
     }
 
-    /** O preset do primeiro uso: um Hall com os valores padrão. */
-    fun default(): Preset = Preset(
-        pedals = listOf(PedalState(id = "hall-1", type = PedalCatalog.hall.type)),
+    /** O preset do primeiro uso: o Hall ligado e os outros pedais desligados, todos no padrão. */
+    fun default(): Preset = withCatalog(
+        Preset(pedals = listOf(PedalState(id = "hall-1", type = PedalCatalog.hall.type))),
     )
+
+    /**
+     * Garante um pedal de cada tipo do catálogo: os que faltam (pedais novos desta versão)
+     * entram no fim, desligados. Nada do que já estava no preset muda.
+     */
+    fun withCatalog(p: Preset): Preset {
+        val missing = PedalCatalog.all.filter { spec -> p.pedals.none { it.type == spec.type } }
+        if (missing.isEmpty()) return p
+        val ids = p.pedals.map { it.id }.toMutableSet()
+        val added = missing.map { spec ->
+            var n = 1
+            while ("${spec.type}-$n" in ids) n++
+            val id = "${spec.type}-$n"
+            ids += id
+            PedalState(id = id, type = spec.type, on = false)
+        }
+        return p.copy(pedals = p.pedals + added)
+    }
 }
