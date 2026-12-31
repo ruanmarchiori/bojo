@@ -16,6 +16,12 @@ Cada push na branch `main` roda o workflow `.github/workflows/apk.yml`, que comp
 
 ## Etapa atual
 
+**Etapa 7 — ensaio geral:** roteiro do ensaio em [docs/ENSAIO.md](docs/ENSAIO.md). Antes do ensaio, uma revisão para o uso ao vivo:
+- Trocar de preset entre músicas não corta mais a cauda dos pedais que existem nos dois presets (o mesmo pedal, por exemplo de um "Salvar como novo"): ele continua soando com os knobs do preset novo. Os outros somem em 0,1 s, sem estalo. Freeze não passa para o preset seguinte.
+- A troca de preset pelo pé ou pela GP-180 não relê mais todos os arquivos de preset, e salvar depois de girar um knob só relê a lista quando o nome ou o patch muda.
+
+Os ajustes finais de som e de visual vêm do que for notado no ensaio.
+
 **Etapa 6 — controle pelo pé:** o botão do Chocolate na barra de baixo abre a janela de MIDI.
 - **M-Vave Chocolate (Bluetooth):** "Procurar" acha o aparelho e um toque conecta. O app lembra dele e reconecta sozinho quando ele liga ou volta a ficar perto.
 - **Botões do pé:** cada botão tem uma ação ao apertar e outra ao segurar (0,6 s). "Aprender" liga o botão à próxima pisada (Chocolate ou GP-180). Entende os dois jeitos de footswitch mandar CC (momentâneo e alternado), além de Program Change e nota. Mapa inicial do projeto: A cena anterior, B próxima cena, C liga/desliga o 2º pedal, D Freeze (segurar: próximo preset).

@@ -111,9 +111,9 @@ class Etapa5Test {
     }
 
     @Test
-    fun `abrir outro preset monta tudo do zero`() {
+    fun `abrir outro preset com outros pedais monta tudo do zero`() {
         val (e, s) = ready()
-        s.load(board())
+        s.load(Preset(pedals = listOf(PedalState("hall-9", "hall"), PedalState("plate-9", "plate"))))
         assertFalse(e.log.any { it.startsWith("keep") })
     }
 

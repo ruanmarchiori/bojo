@@ -102,9 +102,12 @@ class BojoApp : Application() {
     fun save() {
         main.removeCallbacks(saveNow)
         try {
-            library.write(currentFile, store.saved())
+            val p = store.saved()
+            library.write(currentFile, p)
             prefs.edit().putString("atual", currentFile).apply()
-            refreshList()
+            // Só relê a pasta se o nome ou o patch mudou (a ordem da lista depende deles).
+            val item = PresetItem(currentFile, p.name, p.patch)
+            if (_presets.value.firstOrNull { it.file == currentFile } != item) refreshList()
         } catch (e: Exception) {
             Log.e("Bojo", "Não foi possível salvar o preset", e)
         }
@@ -120,7 +123,7 @@ class BojoApp : Application() {
     /** Preset anterior (-1) ou seguinte (+1) da lista, dando a volta. */
     fun stepPreset(delta: Int) {
         save()
-        val list = library.files()
+        val list = _presets.value.map { it.file }
         if (list.size < 2) return
         val i = list.indexOf(currentFile).coerceAtLeast(0)
         open(list[((i + delta) % list.size + list.size) % list.size])
@@ -138,7 +141,7 @@ class BojoApp : Application() {
     /** A GP-180 trocou para o patch: abre o preset ligado a ele (se houver e não for o aberto). */
     fun openPatch(patch: Int) {
         if (store.preset.patch == patch) return
-        val file = library.files().firstOrNull { library.read(it)?.patch == patch } ?: return
+        val file = _presets.value.firstOrNull { it.patch == patch }?.file ?: return
         open(file, fromGp = true)
     }
 
@@ -189,6 +192,7 @@ class BojoApp : Application() {
         currentFile = next
         library.read(next)?.let { store.load(it) }
         save()
+        refreshList()  // o apagado sai da lista
         return true
     }
 

@@ -176,11 +176,18 @@ class BojoStore(
         }
     }
 
-    /** Troca o preset inteiro (abrir, importar, editor no PC). Mantém o tempo do clock. */
+    /** Troca o preset inteiro (abrir, importar, editor no PC). Mantém o tempo do clock e as caudas dos pedais iguais. */
     fun load(p: Preset) {
+        val old = preset
         val clock = _state.value.clockBpm
         update { BoardState(p.copy(scene = p.scene.coerceIn(0, 7)), clockBpm = clock) }
-        pushChain()
+        // Pedal que existe nos dois presets (mesmo id, tipo e arquivo) continua o mesmo no motor:
+        // a cauda do preset anterior segue soando, já com os knobs novos.
+        live = live.filter { (id, at) ->
+            val np = p.pedal(id)
+            np != null && np.type == at.second && np.files == old.pedal(id)?.files
+        }
+        pushChain(keep = true)
         onChanged?.invoke()
     }
 
