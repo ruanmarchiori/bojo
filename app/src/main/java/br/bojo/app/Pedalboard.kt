@@ -369,6 +369,8 @@ fun BarraInferior(
     cpu: Float,
     choco: Pair<String, Color>,
     onMidi: () -> Unit,
+    editor: Pair<String, Color?>,
+    onEditor: () -> Unit,
     onTuner: () -> Unit,
     onTap: () -> Unit,
     onFiles: () -> Unit,
@@ -390,6 +392,7 @@ fun BarraInferior(
             "Processador $pct%", fontSize = 12.sp,
             color = if (cpu > 0.8f) Vermelho else if (cpu > 0.5f) Ambar else TextoSuave,
         )
+        Botao(editor.first, dot = editor.second, onClick = onEditor)
         Botao("Meus arquivos", onClick = onFiles)
         Botao("Salvar", onClick = onSave, destaque = true)
     }

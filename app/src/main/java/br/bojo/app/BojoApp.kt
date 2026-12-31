@@ -5,6 +5,10 @@ import android.content.Context
 import android.os.Handler
 import android.os.Looper
 import android.util.Log
+import br.bojo.app.editor.EditorHost
+import br.bojo.app.editor.EditorProtocol
+import br.bojo.app.editor.EditorServer
+import br.bojo.app.editor.isLocalAddress
 import br.bojo.app.foot.Acao
 import br.bojo.app.foot.FootController
 import br.bojo.app.foot.MidiConfig
@@ -13,11 +17,27 @@ import br.bojo.app.preset.PresetCodec
 import br.bojo.app.preset.PresetLibrary
 import br.bojo.app.state.BojoStore
 import br.bojo.app.tempo.TapTempo
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.MainScope
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.combine
+import kotlinx.coroutines.launch
+import java.net.Inet4Address
+import java.net.NetworkInterface
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import java.io.File
 import kotlin.math.pow
+
+/** Editor no PC: ligado, endereços para abrir no navegador, código e quantos PCs estão conectados. */
+data class EditorInfo(
+    val ligado: Boolean = false,
+    val enderecos: List<String> = emptyList(),
+    val codigo: String = "",
+    val conectados: Int = 0,
+    val erro: String? = null,
+)
 
 /** Um preset da lista (para as setas do visor). */
 data class PresetItem(val file: String, val name: String, val patch: Int?)
@@ -60,6 +80,90 @@ class BojoApp : Application() {
     /** Último tempo do Tap (tela ou pé), em ms. */
     val tapMs: StateFlow<Float?> = _tapMs.asStateFlow()
 
+    private val scope = MainScope()
+    private val _irs = MutableStateFlow<List<String>>(emptyList())
+    /** IRs importados ("Meus arquivos"), em ordem alfabética. */
+    val irs: StateFlow<List<String>> = _irs.asStateFlow()
+
+    fun refreshIrs() {
+        _irs.value = irFiles()
+    }
+
+    /** Apaga um IR importado; os pedais deste preset que usavam ele voltam para o embutido. */
+    fun deleteIr(name: String) {
+        File(irDir, safeWavName(name)).delete()
+        refreshIrs()
+        store.preset.pedals.filter { it.files["ir"] == name }.forEach { store.setFile(it.id, "ir", "") }
+    }
+
+    // ---- editor no PC (etapa 8) ----
+
+    private val editorHost = object : EditorHost {
+        override val store get() = this@BojoApp.store
+        override fun stepPreset(delta: Int) = this@BojoApp.stepPreset(delta)
+        override fun openFile(file: String) = this@BojoApp.open(file)
+        override fun saveAs(name: String) = this@BojoApp.saveAs(name)
+        override fun import(p: Preset) = this@BojoApp.import(p)
+        override fun tap() = this@BojoApp.tap()
+        override fun deleteIr(name: String) = this@BojoApp.deleteIr(name)
+    }
+    private var editorServer: EditorServer? = null
+    private val editorJobs = mutableListOf<Job>()
+    private val editorHtml by lazy { assets.open("editor/index.html").bufferedReader().use { it.readText() } }
+    private val _editor = MutableStateFlow(EditorInfo())
+    val editor: StateFlow<EditorInfo> = _editor.asStateFlow()
+
+    /** Liga o servidor do editor na rede local. */
+    fun startEditor() {
+        if (editorServer != null) return
+        val s = EditorServer(
+            editorHost,
+            html = { editorHtml },
+            stateText = { EditorProtocol.state(store, presets.value, irs.value, currentFile) },
+            saveIr = { name, bytes -> saveWav(irDir, name, bytes).also { refreshIrs() } },
+        )
+        if (!s.start()) {
+            _editor.value = EditorInfo(erro = "Não deu para abrir o editor: as portas 8080 a 8089 estão ocupadas.")
+            return
+        }
+        editorServer = s
+        // Cada mudança no tablet vai para os editores (no máximo ~30 vezes por segundo).
+        editorJobs += scope.launch {
+            combine(store.state, presets, irs) { _, _, _ -> }.collect { s.publish(); delay(30) }
+        }
+        editorJobs += scope.launch { s.clients.collect { updateEditor() } }
+        updateEditor()
+    }
+
+    fun stopEditor() {
+        editorJobs.forEach { it.cancel() }
+        editorJobs.clear()
+        editorServer?.stop()
+        editorServer = null
+        _editor.value = EditorInfo()
+    }
+
+    /** Código novo: quem for parear depois precisa dele. */
+    fun newEditorCode() {
+        editorServer?.pairing?.renew()
+        updateEditor()
+    }
+
+    /** Atualiza os endereços (a rede pode ter mudado). */
+    fun updateEditor() {
+        val s = editorServer ?: return
+        _editor.value = EditorInfo(true, lanAddresses().map { "http://$it:${s.port}" }, s.pairing.code, s.clients.value)
+    }
+
+    private fun lanAddresses(): List<String> = runCatching {
+        NetworkInterface.getNetworkInterfaces().toList()
+            .filter { it.isUp && !it.isLoopback }
+            .flatMap { it.inetAddresses.toList() }
+            .filterIsInstance<Inet4Address>()
+            .mapNotNull { it.hostAddress }
+            .filter { isLocalAddress(it) && !it.startsWith("127.") }
+    }.getOrDefault(emptyList())
+
     /** Pasta dos IRs importados ("Meus arquivos"). */
     val irDir: File by lazy { File(filesDir, "irs").apply { mkdirs() } }
 
@@ -96,6 +200,7 @@ class BojoApp : Application() {
         foot.botoes = _midi.value.botoes
         foot.onAprendeu = { setMidi(_midi.value.copy(botoes = foot.botoes)) }
         refreshList()
+        refreshIrs()
     }
 
     /** Grava o preset aberto. */

@@ -16,6 +16,14 @@ Cada push na branch `main` roda o workflow `.github/workflows/apk.yml`, que comp
 
 ## Etapa atual
 
+**Etapa 8 — editor no PC:** ajustar os timbres na tela grande do computador, com o som saindo do tablet. Não se instala nada no PC.
+1. No tablet, toque em **Editor no PC** (barra de baixo) e ligue a chave. Aparecem o endereço (por exemplo `http://192.168.0.12:8080`), um QR code e um código de 4 números.
+2. No PC, ligado na **mesma rede Wi-Fi**, abra esse endereço no navegador (Chrome, Edge, Firefox ou Safari) e digite o código. O navegador lembra do pareamento; "Código novo" no tablet desconecta todos os PCs.
+3. O PC mostra a mesma tela: visor com as setas ‹ › e a lista de presets (clique no visor), cenas A–H, os pedais com footswitch e 4 knobs, o ajuste fino (clique no corpo do pedal: todos os knobs, Persist, Freeze, escolher ou enviar o IR, tirar da cadeia), a cadeia com o "+" e arrastar para mudar a ordem, Tap, Salvar (nome, patch, salvar como novo) e Meus arquivos (baixar e abrir presets .json, enviar e apagar IRs .wav).
+- Knobs: arrastar girando, roda do mouse (Shift = passo fino), duplo clique volta ao padrão. Teclado: ← → trocam de preset, A–H trocam de cena.
+- Cada mudança fica guardada no tablet na hora. Se o Wi-Fi cair, o som não muda e a página reconecta sozinha.
+- Segurança: só aparelhos da rede local abrem a página (qualquer endereço de fora recebe "proibido"), nada funciona sem o código, 5 códigos errados travam por 30 s, e o servidor só roda com a chave ligada. A permissão de rede do Android serve só para isso: o app continua sem acessar a internet. No palco, pode deixar desligado.
+
 **Etapa 7 — ensaio geral:** roteiro do ensaio em [docs/ENSAIO.md](docs/ENSAIO.md). Antes do ensaio, uma revisão para o uso ao vivo:
 - Trocar de preset entre músicas não corta mais a cauda dos pedais que existem nos dois presets (o mesmo pedal, por exemplo de um "Salvar como novo"): ele continua soando com os knobs do preset novo. Os outros somem em 0,1 s, sem estalo. Freeze não passa para o preset seguinte.
 - A troca de preset pelo pé ou pela GP-180 não relê mais todos os arquivos de preset, e salvar depois de girar um knob só relê a lista quando o nome ou o patch muda.
@@ -51,7 +59,8 @@ Antes de compilar, o workflow roda os testes do som (`tests/dsp/*_test.cpp`) e o
 - `app/src/main/cpp/AudioEngine.*`: só a entrada e a saída de áudio (Oboe).
 - `app/src/main/java/br/bojo/app/pedals/`: a descrição de cada pedal para a tela (nome, cor, knobs, curvas). As chaves dos knobs são as mesmas do C++.
 - `app/src/main/java/br/bojo/app/preset/`: presets em JSON com número de versão (versão 2: cenas e patch da GP-180), um arquivo por preset (`PresetLibrary`). Guardam o valor real dos knobs (4,0 s, 80 ms) pela chave; knob que falta usa o padrão, e o que a versão não conhece é mantido.
-- `app/src/main/java/br/bojo/app/state/`: o estado único do pedalboard (`BojoStore`), usado pela tela e, na etapa 8, pelo editor no PC.
+- `app/src/main/java/br/bojo/app/state/`: o estado único do pedalboard (`BojoStore`), usado pela tela e pelo editor no PC.
+- `app/src/main/java/br/bojo/app/editor/`: o editor no PC. `EditorServer` (Ktor, portas 8080 a 8089, só rede local), `Pairing` (código e token), `EditorProtocol` (mensagens JSON pelo WebSocket). A página fica em `app/src/main/assets/editor/index.html` (HTML e JavaScript puro, sem nada da internet). `EditorView.kt`: a janela do tablet com endereço, QR code e código.
 
 Pedal novo: o algoritmo em `pedals/`, uma linha em `Registry.h` e uma entrada em `PedalCatalog`.
 

@@ -19,6 +19,9 @@
     <uses-permission android:name="android.permission.BLUETOOTH_ADMIN" android:maxSdkVersion="30" />
     <uses-permission android:name="android.permission.ACCESS_FINE_LOCATION" android:maxSdkVersion="30" />
 
+    <!-- Editor no PC (etapa 8): servidor só na rede local. O app não acessa a internet. -->
+    <uses-permission android:name="android.permission.INTERNET" />
+
     <!-- Prioridade de áudio no show: serviço em primeiro plano enquanto o áudio está aberto. -->
     <uses-permission android:name="android.permission.FOREGROUND_SERVICE" />
     <uses-permission android:name="android.permission.FOREGROUND_SERVICE_MICROPHONE" />

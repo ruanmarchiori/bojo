@@ -62,7 +62,6 @@ class MainActivity : ComponentActivity() {
     private val running = mutableStateOf(false)
     private val error = mutableStateOf<String?>(null)
     private val hasMic = mutableStateOf(false)
-    private val irFiles = mutableStateOf<List<String>>(emptyList())
     private val notice = mutableStateOf<String?>(null)
     private var importFor: String? = null
     private lateinit var midi: MidiHub
@@ -132,7 +131,7 @@ class MainActivity : ComponentActivity() {
             ) add(Manifest.permission.POST_NOTIFICATIONS)
         }
         if (wanted.isNotEmpty()) askPermissions.launch(wanted.toTypedArray())
-        irFiles.value = app.irFiles()
+        app.refreshIrs()
         // Clock da GP-180: o tap da pedaleira comanda o tempo do delay.
         // Chocolate e GP-180: pisadas viram ações, a GP-180 pode trocar o preset.
         midi = MidiHub(this, onTempo = { bpm -> app.store.setClock(bpm) }, onEvent = { fonte, e -> onMidi(fonte, e) })
@@ -150,7 +149,7 @@ class MainActivity : ComponentActivity() {
                     running = running.value,
                     hasMic = hasMic.value,
                     error = error.value,
-                    irFiles = irFiles.value,
+                    irFiles = app.irs.collectAsState().value,
                     notice = notice.value,
                     onImportIr = { pedalId ->
                         importFor = pedalId
@@ -270,7 +269,7 @@ class MainActivity : ComponentActivity() {
                 }
             }
             result.onSuccess { name ->
-                irFiles.value = app.irFiles()
+                app.refreshIrs()
                 if (pedalId.isEmpty()) {
                     notice.value = "IR importado: $name"
                     return@onSuccess
@@ -285,11 +284,8 @@ class MainActivity : ComponentActivity() {
         }
     }
 
-    /** Apaga um IR importado; os pedais deste preset que usavam ele voltam para o embutido. */
     private fun deleteIr(name: String) {
-        File(app.irDir, name).delete()
-        irFiles.value = app.irFiles()
-        app.store.preset.pedals.filter { it.files["ir"] == name }.forEach { app.store.setFile(it.id, "ir", "") }
+        app.deleteIr(name)
         notice.value = "IR apagado: $name"
     }
 
@@ -348,6 +344,7 @@ private sealed interface Janelas {
     data object Arquivos : Janelas
     data object Salvar : Janelas
     data object Midi : Janelas
+    data object Editor : Janelas
 }
 
 /** Estado do MIDI para a tela. */
@@ -391,6 +388,7 @@ private fun Tela(
     var leitura by remember { mutableStateOf<Leitura?>(null) }
     val tapMs by app.tapMs.collectAsState()
     val midiCfg by app.midi.collectAsState()
+    val editorInfo by app.editor.collectAsState()
     val board by store.state.collectAsState()
     val gains by app.gains.collectAsState()
     val presets by app.presets.collectAsState()
@@ -499,6 +497,12 @@ private fun Tela(
                 onTuner = { janela = Janelas.Afinador },
                 choco = choco,
                 onMidi = { janela = Janelas.Midi },
+                editor = when {
+                    !editorInfo.ligado -> "Editor no PC" to null
+                    editorInfo.conectados > 0 -> "Editor · PC ligado" to Verde
+                    else -> "Editor · esperando" to Ambar
+                },
+                onEditor = { app.updateEditor(); janela = Janelas.Editor },
                 onTap = { app.tap() },
                 onFiles = { janela = Janelas.Arquivos },
                 onSave = { janela = Janelas.Salvar },
@@ -605,6 +609,14 @@ private fun Tela(
                     onForget = onForget,
                     onSendPatch = onSendPatch,
                     onClose = { onLearn(null); janela = null },
+                )
+            }
+            Janelas.Editor -> Sobre(fechar) {
+                EditorView(
+                    info = editorInfo,
+                    onToggle = { if (it) app.startEditor() else app.stopEditor() },
+                    onNewCode = { app.newEditorCode() },
+                    onClose = fechar,
                 )
             }
             null -> {}
