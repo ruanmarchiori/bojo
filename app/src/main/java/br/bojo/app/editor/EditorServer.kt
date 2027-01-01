@@ -31,7 +31,7 @@ import kotlin.time.Duration.Companion.seconds
 
 /**
  * Servidor do editor no PC: a página (GET /), as mudanças ao vivo (WebSocket /ws) e o envio de
- * IRs (POST /ir). Só responde a endereços da rede local. Tudo que mexe no pedalboard roda em
+ * IRs (POST /ir) e do APK novo (POST /apk). Só responde a endereços da rede local. Tudo que mexe no pedalboard roda em
  * `main` (a thread da tela).
  */
 class EditorServer(
@@ -40,6 +40,8 @@ class EditorServer(
     private val stateText: () -> String,
     private val saveIr: (name: String, bytes: ByteArray) -> String,
     private val main: CoroutineDispatcher = Dispatchers.Main,
+    /** APK novo do app, mandado pelo editor: confere e pede a instalação no tablet. Devolve o aviso para o PC. */
+    private val receiveApk: (ByteArray) -> String = { error("Atualizar pelo editor não está disponível.") },
 ) {
     val pairing = Pairing()
     private val state = MutableStateFlow("")
@@ -98,6 +100,21 @@ class EditorServer(
                 val name = call.request.queryParameters["nome"].orEmpty()
                 val bytes = call.receive<ByteArray>()
                 val r = runCatching { withContext(main) { saveIr(name, bytes) } }
+                r.onSuccess { call.respondText(it) }
+                    .onFailure { call.respondText(it.message ?: "erro", status = HttpStatusCode.BadRequest) }
+            }
+            post("/apk") {
+                if (!pairing.valid(call.request.headers["X-Bojo-Token"].orEmpty())) {
+                    call.respondText("Pareie o editor primeiro.", status = HttpStatusCode.Unauthorized)
+                    return@post
+                }
+                val len = call.request.headers["Content-Length"]?.toLongOrNull() ?: 0L
+                if (len > APK_MAX_BYTES) {
+                    call.respondText("Arquivo grande demais para ser o APK do Bojo.", status = HttpStatusCode.PayloadTooLarge)
+                    return@post
+                }
+                val bytes = call.receive<ByteArray>()
+                val r = runCatching { withContext(main) { receiveApk(bytes) } }
                 r.onSuccess { call.respondText(it) }
                     .onFailure { call.respondText(it.message ?: "erro", status = HttpStatusCode.BadRequest) }
             }

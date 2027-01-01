@@ -29,6 +29,7 @@ import org.junit.Test
 class EditorServerTest {
     private val store = BojoStore(FakeEngine(), Preset(name = "Culto", pedals = listOf(PedalState("hall-1", "hall"))))
     private val saved = mutableListOf<String>()
+    private val apks = mutableListOf<Int>()
     private val host = object : EditorHost {
         override val store = this@EditorServerTest.store
         override fun stepPreset(delta: Int) {}
@@ -44,6 +45,7 @@ class EditorServerTest {
         stateText = { EditorProtocol.state(store, emptyList(), emptyList(), "a.json") },
         saveIr = { name, bytes -> saved += "$name ${bytes.size}"; name },
         main = Dispatchers.Unconfined,
+        receiveApk = { bytes -> apks += bytes.size; "Confirme no tablet." },
     )
 
     private fun type(txt: String) = Json.parseToJsonElement(txt).jsonObject["t"]!!.jsonPrimitive.content
@@ -74,5 +76,12 @@ class EditorServerTest {
         val r = client.post("/ir?nome=sala.wav") { header("X-Bojo-Token", token); setBody(ByteArray(10)) }
         assertEquals(HttpStatusCode.OK, r.status)
         assertEquals(listOf("sala.wav 10"), saved)
+
+        assertEquals(HttpStatusCode.Unauthorized, client.post("/apk") { setBody(ByteArray(8)) }.status)
+        assertEquals(emptyList<Int>(), apks)
+        val a = client.post("/apk") { header("X-Bojo-Token", token); setBody(ByteArray(8)) }
+        assertEquals(HttpStatusCode.OK, a.status)
+        assertEquals("Confirme no tablet.", a.bodyAsText())
+        assertEquals(listOf(8), apks)
     }
 }

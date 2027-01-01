@@ -9,6 +9,14 @@ import br.bojo.app.editor.EditorHost
 import br.bojo.app.editor.EditorProtocol
 import br.bojo.app.editor.EditorServer
 import br.bojo.app.editor.isLocalAddress
+import br.bojo.app.editor.APK_MAX_BYTES
+import br.bojo.app.editor.ApkInfo
+import br.bojo.app.editor.checarApk
+import br.bojo.app.editor.pareceApk
+import android.content.pm.PackageInfo
+import android.content.pm.PackageManager
+import android.os.Build
+import java.security.MessageDigest
 import br.bojo.app.foot.Acao
 import br.bojo.app.foot.FootController
 import br.bojo.app.foot.MidiConfig
@@ -121,12 +129,14 @@ class BojoApp : Application() {
             html = { editorHtml },
             stateText = { EditorProtocol.state(store, presets.value, irs.value, currentFile) },
             saveIr = { name, bytes -> saveWav(irDir, name, bytes).also { refreshIrs() } },
+            receiveApk = { bytes -> receiveApk(bytes) },
         )
         if (!s.start()) {
             _editor.value = EditorInfo(erro = "Não deu para abrir o editor: as portas 8080 a 8089 estão ocupadas.")
             return
         }
         editorServer = s
+        prefs.edit().putBoolean("editorLigado", true).apply()
         // Cada mudança no tablet vai para os editores (no máximo ~30 vezes por segundo).
         editorJobs += scope.launch {
             combine(store.state, presets, irs) { _, _, _ -> }.collect { s.publish(); delay(30) }
@@ -141,6 +151,7 @@ class BojoApp : Application() {
         editorServer?.stop()
         editorServer = null
         _editor.value = EditorInfo()
+        prefs.edit().putBoolean("editorLigado", false).apply()
     }
 
     /** Código novo: quem for parear depois precisa dele. */
@@ -201,6 +212,49 @@ class BojoApp : Application() {
         foot.onAprendeu = { setMidi(_midi.value.copy(botoes = foot.botoes)) }
         refreshList()
         refreshIrs()
+        // Editor deixado ligado (por exemplo, antes de atualizar o app pelo próprio editor): volta ligado.
+        if (prefs.getBoolean("editorLigado", false)) startEditor()
+    }
+
+    // ---- atualizar o app pelo editor no PC ----
+    private val _update = MutableStateFlow<Pair<File, Long>?>(null)
+    /** APK novo conferido (com a hora da chegada), esperando a tela abrir o instalador do Android. */
+    val update: StateFlow<Pair<File, Long>?> = _update.asStateFlow()
+
+    fun updateOpened() { _update.value = null }
+
+    /** Guarda o APK mandado pelo PC, confere se é do Bojo com a mesma chave e pede a instalação. */
+    fun receiveApk(bytes: ByteArray): String {
+        if (bytes.size > APK_MAX_BYTES) error("Arquivo grande demais para ser o APK do Bojo.")
+        if (!pareceApk(bytes)) error("Esse arquivo não é um APK.")
+        val dir = File(cacheDir, "atualizacao").apply { mkdirs() }
+        val tmp = File(dir, "novo.tmp")
+        val apk = File(dir, "bojo-novo.apk")
+        tmp.writeBytes(bytes)
+        apk.delete()
+        if (!tmp.renameTo(apk)) error("Não deu para guardar o APK no tablet.")
+        val motivo = checarApk(apkInfo(packageArchiveInfo(apk)), apkInfo(installedInfo())!!)
+        if (motivo != null) { apk.delete(); error(motivo) }
+        _update.value = apk to System.nanoTime()
+        return "APK recebido. No tablet, toque em Atualizar (na primeira vez, permita instalar apps do Bojo)."
+    }
+
+    @Suppress("DEPRECATION")
+    private fun flags() = if (Build.VERSION.SDK_INT >= 28) PackageManager.GET_SIGNING_CERTIFICATES else PackageManager.GET_SIGNATURES
+
+    private fun packageArchiveInfo(f: File): PackageInfo? = runCatching { packageManager.getPackageArchiveInfo(f.absolutePath, flags()) }.getOrNull()
+    private fun installedInfo(): PackageInfo? = runCatching { packageManager.getPackageInfo(packageName, flags()) }.getOrNull()
+
+    @Suppress("DEPRECATION")
+    private fun apkInfo(p: PackageInfo?): ApkInfo? {
+        p ?: return null
+        val certs = if (Build.VERSION.SDK_INT >= 28) {
+            p.signingInfo?.let { if (it.hasMultipleSigners()) it.apkContentsSigners else it.signingCertificateHistory }
+        } else p.signatures
+        val sha = MessageDigest.getInstance("SHA-256")
+        val signers = certs.orEmpty().filterNotNull().map { c -> sha.digest(c.toByteArray()).joinToString("") { "%02x".format(it) } }.toSet()
+        val version = if (Build.VERSION.SDK_INT >= 28) p.longVersionCode else p.versionCode.toLong()
+        return ApkInfo(p.packageName, version, signers)
     }
 
     /** Grava o preset aberto. */

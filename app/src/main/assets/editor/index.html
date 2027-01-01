@@ -114,6 +114,41 @@
   .erro { color:var(--vermelho); font-size:13px; min-height:18px; }
 
   .aviso { position:fixed; left:50%; bottom:76px; transform:translateX(-50%); background:#3b2f27; border:1px solid var(--ambar); color:var(--claro); padding:10px 18px; border-radius:10px; font-size:14px; z-index:20; display:none; }
+  .barra-prog { height:8px; border-radius:4px; background:#120e0c; overflow:hidden; }
+  .barra-prog > div { height:100%; width:0; background:var(--ambar); transition:width .2s; }
+
+  /* Celular (em pé ou deitado): tudo menor, o rack quebra em duas linhas e a barra rola de lado. */
+  @media (max-width: 760px), (max-height: 520px) {
+    .rack { height:auto; flex-wrap:wrap; gap:8px 10px; padding:8px 10px; }
+    .logo { font-size:20px; } .logo small { display:none; }
+    .visor { flex:1; min-width:0; }
+    .lcd { flex:1; width:auto; min-width:0; height:48px; }
+    .lcd .n { font-size:17px; }
+    .seta { width:32px; height:46px; }
+    .cenas { margin-left:0; flex-basis:100%; }
+    .cenas .t { display:none; }
+    .cenas .bs { gap:4px; }
+    .cena { flex:1; width:auto; height:34px; }
+    .board { min-height:220px; gap:12px; padding:0 12px; }
+    .pedal { width:138px; height:208px; padding:10px 8px 0; }
+    .pedal .nm { font-size:12px; letter-spacing:2px; }
+    .pedal .k canvas { width:42px !important; height:42px !important; }
+    .pedal .fsw { width:40px; height:40px; bottom:10px; }
+    .pedal .ruim { bottom:56px; }
+    .cadeia { height:58px; padding:0 10px; }
+    .mini { width:96px; height:40px; font-size:12px; }
+    .dica { display:none; }
+    .barra { overflow-x:auto; padding:0 10px; gap:8px; }
+    .status { display:none; }
+    .ajuste { width:100vw; max-height:100vh; height:100%; border-radius:0; padding:12px; }
+    .aj-cab .nm { font-size:18px; letter-spacing:2px; }
+    .linha { gap:12px; }
+    .ajuste .knob canvas { width:66px !important; height:66px !important; }
+    .avbox { gap:12px; padding:10px; }
+    .janela { width:100vw; max-height:100vh; border-radius:0; }
+  }
+  @media (max-height: 520px) { .board { min-height:212px; } .rack { flex-wrap:nowrap; } .cenas { flex-basis:auto; } }
+
   .caiu { position:fixed; top:0; left:0; right:0; background:#a03a32; color:#fff; text-align:center; padding:6px; font-size:13px; z-index:8; display:none; }
 </style>
 </head>
@@ -145,6 +180,7 @@
 <div class="aviso" id="aviso"></div>
 <input type="file" id="fPreset" accept=".json,application/json" hidden>
 <input type="file" id="fIr" accept=".wav,audio/wav,audio/x-wav" hidden>
+<input type="file" id="fApk" accept=".apk,application/vnd.android.package-archive" hidden>
 
 <div class="login" id="login"><div class="caixa">
   <div class="logo">Bojo</div>
@@ -159,7 +195,7 @@
 const $ = id => document.getElementById(id);
 const CENAS = 'ABCDEFGH';
 let ws = null, token = localStorage.getItem('bojoToken') || '', CAT = {}, ordemCat = [], E = null;
-let pendente = null, mexendo = 0, ajusteId = null, janelaAberta = null;
+let enviandoApk = false, pendente = null, mexendo = 0, ajusteId = null, janelaAberta = null;
 
 // ---------------------------------------------------------------- conexão
 function conectar(codigo) {
@@ -337,7 +373,7 @@ function render() {
   }
   renderCadeia();
   if (ajusteId) { if (pedais().some(x => x.id === ajusteId)) renderAjuste(); else fecharAjuste(); }
-  if (janelaAberta === 'arquivos') janelaArquivos();
+  if (janelaAberta === 'arquivos' && !enviandoApk) janelaArquivos();
   if (janelaAberta === 'presets') janelaPresets();
 }
 
@@ -479,6 +515,12 @@ function janelaArquivos() {
     const up = el('div', 'bt', 'Enviar .wav do PC…'); up.onclick = () => { irPara = null; $('fIr').click(); };
     j.appendChild(el('div', 'acoes')).appendChild(up);
     j.appendChild(el('div', 'texto', 'IR em .wav, até 50 MB. Ele fica guardado no tablet e funciona sem o PC.'));
+    j.appendChild(el('h4', '', 'ATUALIZAR O APP'));
+    j.appendChild(el('div', 'texto', 'Escolha o APK novo do Bojo (Bojo-local.apk). Ele vai para o tablet, que abre a instalação: lá, toque em Atualizar. Presets, cenas e IRs continuam. O app reinicia e o editor volta a ligar sozinho; aí é só digitar o código de novo.'));
+    const ap = el('div', 'bt', 'Enviar APK novo…'); ap.onclick = () => $('fApk').click();
+    j.appendChild(el('div', 'acoes')).appendChild(ap);
+    const prog = el('div', 'barra-prog'); prog.id = 'apkProg'; prog.style.display = 'none'; prog.appendChild(el('div'));
+    j.appendChild(prog);
   };
   janelaAberta === 'arquivos' ? monta() : abrirJanela('arquivos', monta);
 }
@@ -498,6 +540,24 @@ $('fIr').onchange = async e => {
     if (irPara) enviar({ t:'arquivo', id:irPara.id, key:irPara.key, nome:txt });
   } catch (err) { avisar('Não deu para enviar: a conexão com o tablet caiu.'); }
   irPara = null;
+};
+$('fApk').onchange = e => {
+  const f = e.target.files[0]; e.target.value = ''; if (!f) return;
+  if (!/\.apk$/i.test(f.name)) { avisar('Escolha o arquivo .apk do Bojo.'); return; }
+  if (f.size > 150 * 1024 * 1024) { avisar('Arquivo grande demais para ser o APK do Bojo.'); return; }
+  const prog = $('apkProg'), bar = prog && prog.firstChild;
+  if (prog) { prog.style.display = 'block'; bar.style.width = '0'; }
+  avisar('Enviando o APK para o tablet…', 120000);
+  enviandoApk = true;
+  const x = new XMLHttpRequest();
+  x.open('POST', '/apk');
+  x.setRequestHeader('X-Bojo-Token', token);
+  x.setRequestHeader('Content-Type', 'application/octet-stream');
+  x.upload.onprogress = ev => { if (bar && ev.lengthComputable) bar.style.width = Math.round(100 * ev.loaded / ev.total) + '%'; };
+  x.onloadend = () => { enviandoApk = false; };
+  x.onload = () => { if (prog) prog.style.display = 'none'; avisar(x.responseText || (x.status === 200 ? 'APK enviado.' : 'O tablet não aceitou esse arquivo.'), 12000); };
+  x.onerror = () => { if (prog) prog.style.display = 'none'; avisar('Não deu para enviar: a conexão com o tablet caiu.'); };
+  x.send(f);
 };
 $('fPreset').onchange = e => {
   const f = e.target.files[0]; e.target.value = ''; if (!f) return;

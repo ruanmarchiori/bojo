@@ -21,6 +21,8 @@
 
     <!-- Editor no PC (etapa 8): servidor só na rede local. O app não acessa a internet. -->
     <uses-permission android:name="android.permission.INTERNET" />
+    <!-- Atualizar o app pelo editor no PC: abre o instalador do Android com o APK recebido. -->
+    <uses-permission android:name="android.permission.REQUEST_INSTALL_PACKAGES" />
 
     <!-- Prioridade de áudio no show: serviço em primeiro plano enquanto o áudio está aberto. -->
     <uses-permission android:name="android.permission.FOREGROUND_SERVICE" />
@@ -47,5 +49,14 @@
             android:name=".AudioService"
             android:exported="false"
             android:foregroundServiceType="microphone" />
+        <provider
+            android:name="androidx.core.content.FileProvider"
+            android:authorities="${applicationId}.arquivos"
+            android:exported="false"
+            android:grantUriPermissions="true">
+            <meta-data
+                android:name="android.support.FILE_PROVIDER_PATHS"
+                android:resource="@xml/arquivos" />
+        </provider>
     </application>
 </manifest>

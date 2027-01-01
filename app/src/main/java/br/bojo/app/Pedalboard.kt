@@ -381,17 +381,24 @@ fun BarraInferior(
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.spacedBy(10.dp),
     ) {
-        Botao("Afinador", onClick = onTuner)
-        Botao("Tap", onClick = onTap, width = 84.dp)
-        Botao("♩ $bpm")
-        Botao(gp.first, dot = gp.second)
-        Botao(choco.first, dot = choco.second, onClick = onMidi)
-        Spacer(Modifier.weight(1f))
-        val pct = (cpu * 100).roundToInt()
-        Text(
-            "Processador $pct%", fontSize = 12.sp,
-            color = if (cpu > 0.8f) Vermelho else if (cpu > 0.5f) Ambar else TextoSuave,
-        )
+        // A parte da esquerda rola de lado quando a tela é estreita (celular); a da direita fica sempre à vista.
+        Row(
+            Modifier.weight(1f).horizontalScroll(rememberScrollState()),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(10.dp),
+        ) {
+            Botao("Afinador", onClick = onTuner)
+            Botao("Tap", onClick = onTap, width = 84.dp)
+            Botao("♩ $bpm")
+            Botao(gp.first, dot = gp.second)
+            Botao(choco.first, dot = choco.second, onClick = onMidi)
+            Spacer(Modifier.width(8.dp))
+            val pct = (cpu * 100).roundToInt()
+            Text(
+                "Processador $pct%", fontSize = 12.sp, maxLines = 1,
+                color = if (cpu > 0.8f) Vermelho else if (cpu > 0.5f) Ambar else TextoSuave,
+            )
+        }
         Botao(editor.first, dot = editor.second, onClick = onEditor)
         Botao("Meus arquivos", onClick = onFiles)
         Botao("Salvar", onClick = onSave, destaque = true)

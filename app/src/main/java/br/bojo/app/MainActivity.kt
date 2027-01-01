@@ -1,6 +1,15 @@
 package br.bojo.app
 
 import android.Manifest
+import android.content.Intent
+import android.provider.Settings
+import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.unit.Density
+import androidx.core.content.FileProvider
+import androidx.core.view.WindowCompat
+import androidx.core.view.WindowInsetsCompat
+import androidx.core.view.WindowInsetsControllerCompat
+import androidx.lifecycle.Lifecycle
 import android.content.pm.PackageManager
 import android.media.AudioDeviceCallback
 import android.media.AudioDeviceInfo
@@ -140,8 +149,24 @@ class MainActivity : ComponentActivity() {
         // Trocar de preset no app manda a GP-180 para o patch ligado a ele.
         app.onPresetOpened = { p, fromGp -> if (!fromGp) sendPatch(p) }
 
+        // Celular: esconde as barras do sistema para sobrar altura (puxar da borda mostra de novo).
+        if (resources.configuration.smallestScreenWidthDp < 600) {
+            WindowCompat.setDecorFitsSystemWindows(window, false)
+            WindowCompat.getInsetsController(window, window.decorView).apply {
+                hide(WindowInsetsCompat.Type.systemBars())
+                systemBarsBehavior = WindowInsetsControllerCompat.BEHAVIOR_SHOW_TRANSIENT_BARS_BY_SWIPE
+            }
+        }
+        // APK novo chegou pelo editor no PC.
+        lifecycleScope.launch { app.update.collect { pediuPermissaoInstalar = false; abrirAtualizacao() } }
+
         setContent {
             MaterialTheme(colorScheme = darkColorScheme(primary = Ambar, background = Madeira, surface = Painel)) {
+              // No celular deitado, o desenho do tablet encolhe por igual para caber; no tablet, nada muda.
+              BoxWithConstraints(Modifier.fillMaxSize().background(Madeira).windowInsetsPadding(WindowInsets.displayCutout)) {
+                val escala = escalaDaTela(maxWidth.value, maxHeight.value)
+                val d = LocalDensity.current
+                CompositionLocalProvider(LocalDensity provides Density(d.density * escala, d.fontScale)) {
                 Tela(
                     app = app,
                     store = app.store,
@@ -193,7 +218,39 @@ class MainActivity : ComponentActivity() {
                         if (ui != midiUi.value) midiUi.value = ui
                     },
                 )
+                }
+              }
             }
+        }
+    }
+
+    override fun onResume() {
+        super.onResume()
+        abrirAtualizacao()
+    }
+
+    private var pediuPermissaoInstalar = false
+
+    /** APK novo recebido pelo editor no PC: abre o instalador do Android (o toque em Atualizar é do usuário). */
+    private fun abrirAtualizacao() {
+        val apk = app.update.value?.first ?: return
+        if (!lifecycle.currentState.isAtLeast(Lifecycle.State.RESUMED)) return
+        if (Build.VERSION.SDK_INT >= 26 && !packageManager.canRequestPackageInstalls()) {
+            // Só na primeira vez: o Android pede para permitir que o Bojo instale apps.
+            if (!pediuPermissaoInstalar) {
+                pediuPermissaoInstalar = true
+                runCatching { startActivity(Intent(Settings.ACTION_MANAGE_UNKNOWN_APP_SOURCES, Uri.parse("package:$packageName"))) }
+            }
+            return
+        }
+        pediuPermissaoInstalar = false
+        app.updateOpened()
+        val uri = FileProvider.getUriForFile(this, "$packageName.arquivos", apk)
+        runCatching {
+            startActivity(
+                Intent(Intent.ACTION_VIEW).setDataAndType(uri, "application/vnd.android.package-archive")
+                    .addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION or Intent.FLAG_ACTIVITY_NEW_TASK),
+            )
         }
     }
 
